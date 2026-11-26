@@ -1,0 +1,87 @@
+// Database schema. Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// Shopify OAuth sessions, read and written by PrismaSessionStorage.
+// Field names follow the library's expectations, so do not rename them.
+// MySQL limits a plain String to 191 characters; tokens and scope lists can be
+// longer, so they use @db.Text.
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?   @db.Text
+  expires             DateTime?
+  accessToken         String    @db.Text
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?   @db.Text
+  refreshTokenExpires DateTime?
+
+  // Sessions are looked up and deleted by shop domain.
+  @@index([shop])
+}
+
+// A store that uses the app, identified by its myshopify.com domain taken from
+// the verified session. Feature data hangs off this record.
+model Shop {
+  id        String     @id @default(cuid())
+  domain    String     @unique
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  audits    AuditRun[]
+}
+
+enum AuditDevice {
+  MOBILE
+  DESKTOP
+}
+
+enum AuditStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+// One PageSpeed Insights attempt and its saved result.
+model AuditRun {
+  id           String      @id @default(cuid())
+  shopId       String
+  shop         Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  requestedUrl String      @db.VarChar(2048)
+  finalUrl     String?     @db.VarChar(2048)
+  device       AuditDevice
+  status       AuditStatus @default(RUNNING)
+  // Holds the shop ID while running and null afterwards. Being unique, it
+  // allows only one running audit per shop.
+  runningLock  String?     @unique
+
+  // Lighthouse scores from 0 to 100. Null means "not returned".
+  performanceScore   Int?
+  accessibilityScore Int?
+  bestPracticesScore Int?
+  seoScore           Int?
+
+  // Lab metrics, diagnostics and warnings; see psi-report.server.js.
+  report       Json?
+  errorMessage String?   @db.VarChar(500)
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+
+  // For listing a shop's history, newest first.
+  @@index([shopId, createdAt])
+}

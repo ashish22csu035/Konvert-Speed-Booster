@@ -244,7 +244,4 @@ Prisma file and generation fails with `EPERM`.
 
 ## Next phase
 
-Reliability and depth for audits, for example a three-run median and background
-processing.
-#   K o n v e r t - S p e e d - B o o s t e r  
- 
+Reliability and depth for audits, for example a three-run median and background processing.
