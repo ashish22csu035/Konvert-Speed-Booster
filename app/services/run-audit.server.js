@@ -1,5 +1,9 @@
 // The audit workflow, from the merchant's input to a saved result.
-import { AuditError } from "./audit-error.server.js";
+import {
+  AuditError,
+  classifyError,
+  ERROR_CODES,
+} from "./audit-error.server.js";
 import {
   completeAudit,
   countAuditsSince,
@@ -27,6 +31,15 @@ const defaultSteps = {
   checkPageIsReachable,
   fetchPageSpeed,
 };
+
+// Logs only fixed names and flags: error messages could contain request or
+// database details, and the audited URL is the merchant's business.
+function logFailure(auditId, error, failure) {
+  const type = error instanceof AuditError ? "" : ` type=${error?.name}`;
+  console.error(
+    `Audit ${auditId} failed: code=${failure.code} retryable=${failure.retryable}${type}`,
+  );
+}
 
 /**
  * Returns `{ auditId }` once an attempt has been recorded (whether it completed
@@ -95,23 +108,16 @@ export async function runAudit({
       if (endedOn.pathname === "/password") {
         throw new AuditError(
           "PageSpeed was sent to the password page, so these results would not describe your store.",
+          { code: ERROR_CODES.PASSWORD_PAGE },
         );
       }
     }
 
     await completeAudit(db, audit.id, report);
   } catch (error) {
-    if (!(error instanceof AuditError)) {
-      // Only the error type is logged: messages could contain request details.
-      console.error(`Audit ${audit.id} failed unexpectedly: ${error.name}`);
-    }
-    await failAudit(
-      db,
-      audit.id,
-      error instanceof AuditError
-        ? error.message
-        : "Something went wrong while running the audit. Try again.",
-    );
+    const failure = classifyError(error);
+    logFailure(audit.id, error, failure);
+    await failAudit(db, audit.id, failure.message);
   }
 
   return { auditId: audit.id };

@@ -9,7 +9,11 @@ import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import ipaddr from "ipaddr.js";
-import { AuditError } from "./audit-error.server.js";
+import {
+  AuditError,
+  ERROR_CODES,
+  isTransientHttpStatus,
+} from "./audit-error.server.js";
 
 const MAX_URL_LENGTH = 2048;
 const MAX_REDIRECTS = 5;
@@ -23,8 +27,24 @@ const BLOCKED_SUFFIXES = [
   ".lan",
   ".home.arpa",
 ];
-const NOT_PUBLIC_MESSAGE =
-  "That address is not a public website. Enter your storefront's public URL.";
+// Connection failures that may well succeed later. Others, such as an unknown
+// name or a bad TLS certificate, will not fix themselves.
+const TRANSIENT_NETWORK_CODES = [
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EAI_AGAIN", // the DNS server did not answer in time
+];
+
+const invalidUrl = (message) =>
+  new AuditError(message, { code: ERROR_CODES.INVALID_URL });
+const unsafeUrl = (
+  message = "That address is not a public website. Enter your storefront's public URL.",
+) => new AuditError(message, { code: ERROR_CODES.UNSAFE_URL });
 
 // "unicast" is what ipaddr.js calls ordinary public addresses. Everything else
 // (private, loopback, link-local, reserved, ...) is rejected.
@@ -37,27 +57,25 @@ export function isPublicIpAddress(address) {
 // Checks that need no network access. Returns a parsed URL.
 export function parsePublicUrl(input) {
   const text = typeof input === "string" ? input.trim() : "";
-  if (!text) throw new AuditError("Enter a storefront URL.");
-  if (text.length > MAX_URL_LENGTH) throw new AuditError("That URL is too long.");
+  if (!text) throw invalidUrl("Enter a storefront URL.");
+  if (text.length > MAX_URL_LENGTH) throw invalidUrl("That URL is too long.");
 
   let url;
   try {
     url = new URL(text);
   } catch {
-    throw new AuditError(
-      "Enter a complete URL, such as https://your-store.com.",
-    );
+    throw invalidUrl("Enter a complete URL, such as https://your-store.com.");
   }
 
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new AuditError("Only http and https URLs can be audited.");
+    throw invalidUrl("Only http and https URLs can be audited.");
   }
   if (url.username || url.password) {
-    throw new AuditError("Remove the username and password from the URL.");
+    throw invalidUrl("Remove the username and password from the URL.");
   }
   // URL() leaves `port` empty for the default ports 80 and 443.
   if (url.port) {
-    throw new AuditError("URLs with a custom port cannot be audited.");
+    throw unsafeUrl("URLs with a custom port cannot be audited.");
   }
 
   // URL() has already normalised tricks such as http://2130706433 to 127.0.0.1.
@@ -65,14 +83,14 @@ export function parsePublicUrl(input) {
   const isIpAddress = ipaddr.isValid(host);
 
   if (isIpAddress && !isPublicIpAddress(host)) {
-    throw new AuditError(NOT_PUBLIC_MESSAGE);
+    throw unsafeUrl();
   }
   if (
     !isIpAddress &&
     (!host.includes(".") ||
       BLOCKED_SUFFIXES.some((suffix) => host.endsWith(suffix)))
   ) {
-    throw new AuditError(NOT_PUBLIC_MESSAGE);
+    throw unsafeUrl();
   }
 
   url.hash = "";
@@ -90,7 +108,7 @@ export function createGuardedLookup(lookup = dns.lookup) {
         addresses.length === 0 ||
         addresses.some(({ address }) => !isPublicIpAddress(address))
       ) {
-        return callback(new AuditError(NOT_PUBLIC_MESSAGE));
+        return callback(unsafeUrl());
       }
       if (options.all) return callback(null, addresses);
       return callback(null, addresses[0].address, addresses[0].family);
@@ -107,12 +125,20 @@ export async function validatePublicUrl(input, { lookup = dns.lookup } = {}) {
     await new Promise((resolve, reject) => {
       createGuardedLookup(lookup)(host, { all: true }, (error) => {
         if (!error) return resolve();
+        if (error instanceof AuditError) return reject(error);
+
+        // Same message either way; only a DNS hiccup is worth retrying.
+        const temporary = error.code === "EAI_AGAIN";
         reject(
-          error instanceof AuditError
-            ? error
-            : new AuditError(
-                "We could not find that website. Check the address and try again.",
-              ),
+          new AuditError(
+            "We could not find that website. Check the address and try again.",
+            {
+              code: temporary
+                ? ERROR_CODES.NETWORK_ERROR
+                : ERROR_CODES.INVALID_URL,
+              retryable: temporary,
+            },
+          ),
         );
       });
     });
@@ -171,10 +197,18 @@ export async function checkPageIsReachable(
       response = await send(url, signal);
     } catch (error) {
       if (error instanceof AuditError) throw error;
+      if (signal.aborted) {
+        throw new AuditError("The page took too long to respond.", {
+          code: ERROR_CODES.TIMEOUT,
+          retryable: true,
+        });
+      }
       throw new AuditError(
-        signal.aborted
-          ? "The page took too long to respond."
-          : "We could not connect to that page. Check that it is online and public.",
+        "We could not connect to that page. Check that it is online and public.",
+        {
+          code: ERROR_CODES.NETWORK_ERROR,
+          retryable: TRANSIENT_NETWORK_CODES.includes(error.code),
+        },
       );
     }
 
@@ -186,6 +220,7 @@ export async function checkPageIsReachable(
       if (url.pathname === "/password") {
         throw new AuditError(
           "This storefront is password-protected, so only the password page could be tested. Remove the password or audit a public page.",
+          { code: ERROR_CODES.PASSWORD_PAGE },
         );
       }
       continue;
@@ -194,11 +229,19 @@ export async function checkPageIsReachable(
     // Other 4xx codes (such as 403 or 429) can be bot protection that does not
     // affect PageSpeed, so those are left for PageSpeed to judge.
     if (status === 404 || status === 410 || status >= 500) {
-      throw new AuditError(`The page returned an error (HTTP ${status}).`);
+      throw new AuditError(`The page returned an error (HTTP ${status}).`, {
+        code:
+          status >= 500
+            ? ERROR_CODES.UPSTREAM_SERVER_ERROR
+            : ERROR_CODES.PAGE_NOT_FOUND,
+        retryable: isTransientHttpStatus(status),
+      });
     }
 
     return url.href;
   }
 
-  throw new AuditError("The page redirects too many times.");
+  throw new AuditError("The page redirects too many times.", {
+    code: ERROR_CODES.TOO_MANY_REDIRECTS,
+  });
 }

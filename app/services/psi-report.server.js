@@ -4,7 +4,7 @@
 //
 // Only Lighthouse "lab" results are read. Real-user (CrUX) data in the same
 // response is deliberately ignored in this version.
-import { AuditError } from "./audit-error.server.js";
+import { AuditError, ERROR_CODES } from "./audit-error.server.js";
 
 const MAX_DIAGNOSTICS = 10;
 // Lighthouse scores run from 0 to 1; 0.9 and above counts as passing.
@@ -61,7 +61,9 @@ function extractDiagnostics(lighthouse) {
 export function parsePageSpeedResponse(response) {
   const lighthouse = response?.lighthouseResult;
   if (!lighthouse) {
-    throw new AuditError("PageSpeed returned an incomplete response.");
+    throw new AuditError("PageSpeed returned an incomplete response.", {
+      code: ERROR_CODES.INVALID_RESPONSE,
+    });
   }
 
   // Set when Lighthouse could not load the page properly.
@@ -69,6 +71,7 @@ export function parsePageSpeedResponse(response) {
   if (runtimeCode && runtimeCode !== "NO_ERROR") {
     throw new AuditError(
       `PageSpeed could not load the page (${String(runtimeCode).slice(0, 60)}).`,
+      { code: ERROR_CODES.PAGE_NOT_ANALYSABLE },
     );
   }
 
@@ -90,7 +93,10 @@ export function parsePageSpeedResponse(response) {
     (value) => value !== null,
   );
   if (!hasAnyResult) {
-    throw new AuditError("PageSpeed returned no scores or metrics for this page.");
+    throw new AuditError(
+      "PageSpeed returned no scores or metrics for this page.",
+      { code: ERROR_CODES.INVALID_RESPONSE },
+    );
   }
 
   return {

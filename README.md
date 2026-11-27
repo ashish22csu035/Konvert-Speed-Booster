@@ -135,6 +135,17 @@ store.
 - One audit at a time per shop, and 20 attempts per shop per hour.
 - An audit still Running after 5 minutes is marked Failed.
 
+### Failure codes
+
+Each failure has a code, a merchant-safe message and a `retryable` flag, defined in
+`app/services/audit-error.server.js`. The server log shows only the audit ID, code and flag.
+Neither the code nor the flag is saved to the database, and **nothing is retried yet**.
+
+| Retryable | Cases |
+| --- | --- |
+| Yes | `TIMEOUT`, `RATE_LIMITED` (HTTP 429), temporary `NETWORK_ERROR`, `UPSTREAM_SERVER_ERROR` for 500/502/503/504, temporary `DATABASE_ERROR` |
+| No | `INVALID_URL`, `UNSAFE_URL`, `PASSWORD_PAGE`, `PAGE_NOT_FOUND`, `TOO_MANY_REDIRECTS`, `PAGE_NOT_ANALYSABLE`, `CONFIGURATION_ERROR`, `UPSTREAM_REJECTED`, `INVALID_RESPONSE`, `INTERNAL_ERROR`, and other network, server or database errors |
+
 ### URL safety (SSRF)
 
 Only `http`/`https` on the default ports is accepted, without credentials. Local names and
