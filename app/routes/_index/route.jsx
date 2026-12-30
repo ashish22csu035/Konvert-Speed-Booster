@@ -1,9 +1,14 @@
+/**
+ * @file The site root (/), a public page shown outside Shopify Admin. Visits
+ * that already name a shop (?shop=...) go straight into the embedded app.
+ * Otherwise it shows a short description and a shop-domain form that posts to
+ * /auth/login (routes/auth.login). Styled by styles.module.css rather than
+ * Polaris, because App Bridge is not loaded here.
+ */
 import { redirect, Form, useLoaderData } from "react-router";
 import { login } from "../../shopify.server";
 import styles from "./styles.module.css";
 
-// Public page shown outside Shopify Admin. Visits that already name a shop go
-// straight into the embedded app.
 export const loader = async ({ request }) => {
   const url = new URL(request.url);
 

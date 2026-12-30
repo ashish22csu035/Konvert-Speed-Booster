@@ -1,10 +1,16 @@
-// Protects against server-side request forgery (SSRF): a merchant types a URL
-// and our server connects to it, so it must never reach our own machine, our
-// private network or a cloud metadata service.
-//
-// Checking the text of the URL is not enough, because a public-looking name can
-// resolve to a private address, and a public page can redirect to one. So the
-// addresses behind every name are checked, including on each redirect.
+/**
+ * @file Protects against server-side request forgery (SSRF): a merchant types
+ * a URL and our server connects to it, so it must never reach our own machine,
+ * our private network or a cloud metadata service.
+ *
+ * Checking the text of the URL is not enough, because a public-looking name can
+ * resolve to a private address, and a public page can redirect to one. So the
+ * addresses behind every name are checked, including on each redirect.
+ *
+ * Used by run-audit.server.js. Later features that fetch merchant URLs (such
+ * as a storefront scanner) should reuse it rather than calling fetch directly.
+ * Failures are thrown as AuditErrors (audit-error.server.js).
+ */
 import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
@@ -46,15 +52,29 @@ const unsafeUrl = (
   message = "That address is not a public website. Enter your storefront's public URL.",
 ) => new AuditError(message, { code: ERROR_CODES.UNSAFE_URL });
 
-// "unicast" is what ipaddr.js calls ordinary public addresses. Everything else
-// (private, loopback, link-local, reserved, ...) is rejected.
+/**
+ * Whether an IP address is an ordinary public one. "unicast" is what
+ * ipaddr.js calls ordinary public addresses. Everything else (private,
+ * loopback, link-local, reserved, ...) is rejected.
+ *
+ * @param {string} address An IPv4 or IPv6 address.
+ * @returns {boolean} False for anything that is not a valid public address.
+ */
 export function isPublicIpAddress(address) {
   if (!ipaddr.isValid(address)) return false;
   // process() unwraps IPv4 addresses written in IPv6 form, e.g. ::ffff:127.0.0.1.
   return ipaddr.process(address).range() === "unicast";
 }
 
-// Checks that need no network access. Returns a parsed URL.
+/**
+ * The checks that need no network access: http or https only, no credentials,
+ * no custom port, no private IP address and no internal-looking host name.
+ * Also used on every redirect target and on the URL PageSpeed ended on.
+ *
+ * @param {unknown} input The text the merchant entered, or a URL to re-check.
+ * @returns {URL} The parsed URL, without its #fragment.
+ * @throws {AuditError} INVALID_URL or UNSAFE_URL.
+ */
 export function parsePublicUrl(input) {
   const text = typeof input === "string" ? input.trim() : "";
   if (!text) throw invalidUrl("Enter a storefront URL.");
@@ -97,9 +117,18 @@ export function parsePublicUrl(input) {
   return url;
 }
 
-// A replacement for dns.lookup that refuses names pointing at non-public
-// addresses. Passing it to http.request means the address that was checked is
-// the address that gets connected to, which defeats "DNS rebinding".
+/**
+ * A replacement for dns.lookup that refuses names pointing at non-public
+ * addresses. Passing it to http.request means the address that was checked is
+ * the address that gets connected to, which defeats "DNS rebinding".
+ *
+ * A name is refused if any one of its addresses is not public.
+ *
+ * @param {typeof dns.lookup} [lookup] The real resolver; replaced in tests.
+ * @returns {Function} A function with dns.lookup's signature. It calls back
+ *   with an UNSAFE_URL AuditError for a refused name, or with the resolver's
+ *   own error.
+ */
 export function createGuardedLookup(lookup = dns.lookup) {
   return (hostname, options, callback) => {
     lookup(hostname, { ...options, all: true }, (error, addresses) => {
@@ -116,7 +145,17 @@ export function createGuardedLookup(lookup = dns.lookup) {
   };
 }
 
-// Full validation of what the merchant typed, including a DNS check.
+/**
+ * Full validation of what the merchant typed: parsePublicUrl plus a DNS check
+ * that the name exists and resolves only to public addresses. Does not
+ * connect to the site.
+ *
+ * @param {unknown} input The submitted URL.
+ * @param {{ lookup?: typeof dns.lookup }} [options] Replaced in tests.
+ * @returns {Promise<string>} The normalised URL.
+ * @throws {AuditError} INVALID_URL, UNSAFE_URL, or a retryable NETWORK_ERROR
+ *   when DNS did not answer in time.
+ */
 export async function validatePublicUrl(input, { lookup = dns.lookup } = {}) {
   const url = parsePublicUrl(input);
   const host = url.hostname.replace(/^\[|\]$/g, "");
@@ -183,6 +222,15 @@ function requestHeaders(url, signal) {
  * - report missing or broken pages clearly.
  *
  * Returns the final URL.
+ *
+ * Makes real requests (headers only, at most 6, within 10 seconds in total),
+ * each through the guarded lookup.
+ *
+ * @param {string} startUrl A URL already accepted by validatePublicUrl.
+ * @param {{ send?: Function }} [options] Replaced in tests.
+ * @returns {Promise<string>} The URL after the last redirect.
+ * @throws {AuditError} PASSWORD_PAGE, PAGE_NOT_FOUND, UPSTREAM_SERVER_ERROR,
+ *   TOO_MANY_REDIRECTS, TIMEOUT, NETWORK_ERROR, INVALID_URL or UNSAFE_URL.
  */
 export async function checkPageIsReachable(
   startUrl,

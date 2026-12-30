@@ -1,3 +1,11 @@
+/**
+ * @file The outermost HTML document shared by every page: the public landing
+ * page, the login page and the embedded app.
+ *
+ * It loads Shopify's Inter font, which Polaris uses. Pages render inside
+ * <Outlet />. The embedded app's App Bridge and Polaris setup is not here: it
+ * is added by routes/app.jsx, so pages outside Shopify Admin do not load it.
+ */
 import { Links, Meta, Outlet, Scripts, ScrollRestoration } from "react-router";
 
 export default function App() {

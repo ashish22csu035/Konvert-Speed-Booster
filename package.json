@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build": "react-router build",
+    "build:storefront": "node scripts/build-storefront.mjs",
     "dev": "shopify app dev",
     "config:link": "shopify app config link",
     "generate": "shopify app generate",
@@ -10,6 +11,8 @@
     "config:use": "shopify app config use",
     "env": "shopify app env",
     "start": "react-router-serve ./build/server/index.js",
+    "worker": "node app/jobs/worker.js",
+    "jobs:check": "node scripts/jobs-check.mjs",
     "docker-start": "npm run setup && npm run start",
     "setup": "prisma generate && prisma migrate deploy",
     "test": "node --test",
@@ -24,17 +27,19 @@
     "node": ">=20.19 <22 || >=22.12"
   },
   "dependencies": {
-    "@prisma/client": "^6.16.3",
+    "@prisma/client": "^6.19.3",
     "@react-router/dev": "7.18.2",
     "@react-router/fs-routes": "7.18.2",
     "@react-router/node": "7.18.2",
     "@react-router/serve": "7.18.2",
     "@shopify/app-bridge-react": "^4.2.4",
-    "@shopify/shopify-app-react-router": "^1.1.0",
+    "@shopify/shopify-app-react-router": "1.2.1",
     "@shopify/shopify-app-session-storage-prisma": "^9.0.0",
+    "bullmq": "^6.7.15",
+    "ioredis": "^6.2.0",
     "ipaddr.js": "^2.5.0",
     "isbot": "^5.1.31",
-    "prisma": "^6.16.3",
+    "prisma": "^6.19.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router": "7.18.2",
@@ -58,7 +63,8 @@
     "graphql-config": "^5.1.1",
     "prettier": "^3.6.2",
     "typescript": "^5.9.3",
-    "vite": "^6.3.6"
+    "vite": "^6.3.6",
+    "web-vitals": "^6.2.3"
   },
   "workspaces": {
     "packages": [

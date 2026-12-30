@@ -1,5 +1,17 @@
-// The app's main sections, in the order merchants usually need them.
-// Kept in one place so the sidebar links and the page headings cannot drift apart.
+/**
+ * @file The app's main sections, in the order merchants usually need them.
+ * Kept in one place so the sidebar links and the page headings cannot drift apart.
+ *
+ * Used by routes/app.jsx (sidebar, built in this order) and by each section's
+ * page for its heading and placeholder text. A new section needs an entry here
+ * and a route file whose URL matches `path`.
+ */
+
+/**
+ * @type {Record<string, { path: string, title: string, description: string }>}
+ * The `dashboard` key is special: app.jsx picks it out by name and makes it
+ * the sidebar's home link, which Shopify shows as the app's name.
+ */
 export const SECTIONS = {
   dashboard: {
     path: "/app",
@@ -13,6 +25,12 @@ export const SECTIONS = {
     description:
       "Measure your theme and pages, and see what is slowing them down.",
   },
+  resources: {
+    path: "/app/resources",
+    title: "Resources",
+    description:
+      "Every script, stylesheet, image, font and embed your storefront loads, who provides it, and what could be improved.",
+  },
   speedBooster: {
     path: "/app/speed-booster",
     title: "Speed Booster",
@@ -23,13 +41,13 @@ export const SECTIONS = {
     path: "/app/image-optimizer",
     title: "Image Optimizer",
     description:
-      "Reduce image sizes and add alt text, with originals kept for restoring.",
+      "See which images are larger than needed and how to fix them. Analysis only: images are never changed.",
   },
   fixCenter: {
     path: "/app/fix-center",
     title: "Fix Center",
     description:
-      "Step-by-step instructions for fixes that need a theme code change.",
+      "Issues found in your audits and scans, with evidence and step-by-step fixes.",
   },
   monitoring: {
     path: "/app/monitoring",

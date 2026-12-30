@@ -4,6 +4,9 @@
  * a placeholder for a real result.
  *
  * Delete this component once every section has its own page.
+ *
+ * @param {{ section: { title: string, description: string } }} props
+ *   `section` is an entry of SECTIONS (navigation/sections.js).
  */
 export function PlaceholderPage({ section }) {
   return (

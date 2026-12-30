@@ -1,0 +1,40 @@
+# Local Redis for Konvert's background job queue (T-11). MySQL is not managed
+# here: it stays the application database, run as before.
+#
+#   docker compose up -d redis     start (data kept in the named volume)
+#   docker compose ps              shows "healthy" once Redis answers
+#   docker compose stop redis      stop, keeping queued jobs
+#
+# REDIS_PORT and REDIS_PASSWORD are read from .env (see .env.example).
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: konvert-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    # - appendonly: every write is logged to disk, so queued jobs survive
+    #   restarts of the container or of Docker.
+    # - noeviction: BullMQ requires it; Redis must never drop job keys to
+    #   free memory.
+    # The password is passed through the environment, not the command line
+    # shown by `docker compose config`.
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --appendfsync everysec --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+    ports:
+      # Bound to this computer only; never reachable from the network.
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - konvert-redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  konvert-redis-data:
+    name: konvert-redis-data

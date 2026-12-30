@@ -1,3 +1,13 @@
+/**
+ * @file The login page (/auth/login), used outside Shopify Admin, for example
+ * from the form on the landing page (routes/_index).
+ *
+ * Both the loader and the action call `login` (shopify.server.js). With a
+ * valid shop domain it redirects to Shopify to log in or install; otherwise it
+ * returns an error code, which error.server.jsx turns into a message for the
+ * form. Uses AppProvider with embedded={false}, because this page is not
+ * inside Admin.
+ */
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { useState } from "react";
 import { Form, useActionData, useLoaderData } from "react-router";

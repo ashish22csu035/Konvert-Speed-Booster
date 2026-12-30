@@ -36,14 +36,92 @@ model Session {
   @@index([shop])
 }
 
+enum ShopStatus {
+  INSTALLED
+  UNINSTALLED
+}
+
 // A store that uses the app, identified by its myshopify.com domain taken from
-// the verified session. Feature data hangs off this record.
+// the verified session. Feature data hangs off this record, and deleting it
+// (on the shop/redact webhook) deletes that data too.
+//
+// Sessions are linked by domain (Session.shop = Shop.domain), not by a foreign
+// key, because the Session table belongs to Shopify's session library.
 model Shop {
-  id        String     @id @default(cuid())
-  domain    String     @unique
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-  audits    AuditRun[]
+  id               String            @id @default(cuid())
+  domain           String            @unique
+  // Set to INSTALLED on install or reinstall (afterAuth in shopify.server.js),
+  // UNINSTALLED by the app/uninstalled webhook.
+  status           ShopStatus        @default(INSTALLED)
+  installedAt      DateTime          @default(now())
+  uninstalledAt    DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  audits           AuditRun[]
+  settings         ShopSettings?
+  resourceScans    ResourceScan[]
+  storefrontAccess StorefrontAccess?
+  cruxSnapshots    CruxSnapshot[]
+  rumSamples       RumSample[]
+  rumDaily         RumDaily[]
+  auditSchedules   AuditSchedule[]
+  auditAlerts      AuditAlert[]
+  fixActions       FixAction[]
+}
+
+// One row of storefront settings per shop (shopId is unique). Read and written
+// only through app/services/shop-settings.server.js.
+model ShopSettings {
+  id                  String    @id @default(cuid())
+  shopId              String    @unique
+  shop                Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  // Master switch. Off by default: the storefront runtime does nothing until a
+  // merchant turns it on.
+  optimizationEnabled Boolean   @default(false)
+  // JSON array of strings: script URL fragments that optimizations must never
+  // touch. Validated by shop-settings.server.js.
+  excludedScripts     Json
+  // Optional optimizations (Phase 3), each off by default and only effective
+  // while optimizationEnabled is on. Published to the storefront config as
+  // `features` (schema 2).
+  // Hold back below-the-fold YouTube/Vimeo players (T-27).
+  lazyEmbedsEnabled   Boolean   @default(false)
+  // Prefetch likely next pages with speculation rules (T-23).
+  prefetchEnabled     Boolean   @default(false)
+  // Real-user monitoring (T-29): off by default. When on, the storefront
+  // loads the RUM script for rumSampleRate percent of page views.
+  rumEnabled          Boolean   @default(false)
+  rumSampleRate       Int       @default(10)
+  // Goes up by one on every saved change. The storefront copy carries it, so
+  // the copy in Shopify can be compared with the saved settings.
+  configVersion       Int       @default(1)
+  // The configVersion last written to Shopify (null: never), when, and the
+  // last sync failure (null after a successful sync).
+  syncedVersion       Int?
+  syncedAt            DateTime?
+  syncError           String?   @db.VarChar(500)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+}
+
+// The storefront password a merchant saved so the Resources scanner can read a
+// password-protected storefront (app/services/storefront-access.server.js).
+// One row per shop at most. The password is stored only encrypted
+// (AES-256-GCM, key in STOREFRONT_CREDENTIALS_KEY, bound to the shop's
+// domain) and is never sent to the browser, the storefront or the logs.
+// Deleted on uninstall, and with the shop on shop/redact.
+model StorefrontAccess {
+  id             String    @id @default(cuid())
+  shopId         String    @unique
+  shop           Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  passwordCipher String    @db.Text
+  // UNTESTED, OK (Shopify accepted it), REJECTED (Shopify refused it) or
+  // FAILED (the check could not be completed), with a merchant-safe message.
+  status         String    @default("UNTESTED") @db.VarChar(20)
+  statusMessage  String?   @db.VarChar(300)
+  checkedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 }
 
 enum AuditDevice {
@@ -51,7 +129,10 @@ enum AuditDevice {
   DESKTOP
 }
 
+// QUEUED: waiting for the background worker (T-12). RUNNING: the worker (or
+// an in-process run) is testing the page. COMPLETED / FAILED: finished.
 enum AuditStatus {
+  QUEUED
   RUNNING
   COMPLETED
   FAILED
@@ -59,16 +140,49 @@ enum AuditStatus {
 
 // One PageSpeed Insights attempt and its saved result.
 model AuditRun {
-  id           String      @id @default(cuid())
-  shopId       String
-  shop         Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  requestedUrl String      @db.VarChar(2048)
-  finalUrl     String?     @db.VarChar(2048)
-  device       AuditDevice
-  status       AuditStatus @default(RUNNING)
-  // Holds the shop ID while running and null afterwards. Being unique, it
-  // allows only one running audit per shop.
-  runningLock  String?     @unique
+  id            String         @id @default(cuid())
+  shopId        String
+  shop          Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  requestedUrl  String         @db.VarChar(2048)
+  finalUrl      String?        @db.VarChar(2048)
+  device        AuditDevice
+  status        AuditStatus    @default(RUNNING)
+  // Holds the shop ID while queued or running and null afterwards. Being
+  // unique, it allows only one active audit per shop.
+  runningLock   String?        @unique
+  // When the worker last started an attempt; used to detect interrupted
+  // runs. Null while queued and on audits from before the worker.
+  startedAt     DateTime?
+  // PageSpeed attempts made by the worker (retries included).
+  attempts      Int            @default(0)
+  // T-16: PageSpeed runs this audit makes (3 for queued audits; 1 for audits
+  // from before T-16 and for in-process runs), runs finished so far, and the
+  // finished runs' parsed reports while the audit is still active (cleared
+  // when it ends). A retried job resumes after the last finished run.
+  runCount      Int            @default(1)
+  completedRuns Int            @default(0)
+  runResults    Json?
+  // PageSpeed requests actually sent for this audit (failed ones included),
+  // for the hourly quota in run-audit.server.js.
+  psiRequests   Int            @default(0)
+  // Last sign of life from the worker (claim or a finished run); stale
+  // detection uses it so a long 3-run audit is not failed while progressing.
+  progressAt    DateTime?
+  // Set when the audit was started by a schedule (T-30).
+  scheduleId    String?
+  schedule      AuditSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  alerts        AuditAlert[]
+
+  // What was tested, recorded from the Audits page (see
+  // app/services/audit-target.server.js). Null on audits from before these
+  // columns existed and on custom URLs outside the store.
+  // pageType: home, collection, product, cart or custom.
+  pageType  String? @db.VarChar(20)
+  // The theme's numeric ID, its name at the time, and its role then: MAIN
+  // (the live theme) or UNPUBLISHED (tested through its preview link).
+  themeId   String? @db.VarChar(32)
+  themeName String? @db.VarChar(255)
+  themeRole String? @db.VarChar(20)
 
   // Lighthouse scores from 0 to 100. Null means "not returned".
   performanceScore   Int?
@@ -84,4 +198,235 @@ model AuditRun {
 
   // For listing a shop's history, newest first.
   @@index([shopId, createdAt])
+  @@index([scheduleId])
+}
+
+enum ResourceScanSource {
+  // The app fetched the storefront's HTML (app/services/storefront-scan.server.js).
+  SERVER
+  // A report from the storefront runtime, imported by the merchant.
+  BROWSER_REPORT
+}
+
+enum ResourceScanStatus {
+  COMPLETED
+  FAILED
+}
+
+// One resource inventory snapshot of a shop's storefront (T-22). Written and
+// read only through app/services/resource-inventory.server.js, which keeps
+// the newest few per shop and deletes older ones. Holds resource addresses
+// (without query strings) and their classification: no HTML and no visitor
+// data.
+model ResourceScan {
+  id             String             @id @default(cuid())
+  shopId         String
+  shop           Shop               @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  source         ResourceScanSource
+  status         ResourceScanStatus
+  // Pages looked at: [{ path, pageType, resourceCount }]. Paths only.
+  pages          Json
+  // Inline script/style counts and sizes, resource hints: see the scanners.
+  summary        Json?
+  resourceCount  Int                @default(0)
+  // Whether sizes and timings came with the scan (browser reports only).
+  hasTiming      Boolean            @default(false)
+  runtimeVersion String?            @db.VarChar(20)
+  errorCode      String?            @db.VarChar(64)
+  errorMessage   String?            @db.VarChar(500)
+  createdAt      DateTime           @default(now())
+  resources      ScannedResource[]
+
+  // For listing a shop's scans, newest first.
+  @@index([shopId, createdAt])
+}
+
+// One resource of a scan, with its classification (storefront/src/classify.js)
+// and rule decision (storefront/src/rules.js) as computed by the server.
+// Labels are stored as short strings rather than enums so classification
+// rules can evolve without a migration.
+model ScannedResource {
+  id             String       @id @default(cuid())
+  scanId         String
+  scan           ResourceScan @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  url            String       @db.VarChar(2048)
+  host           String       @db.VarChar(255)
+  kind           String       @db.VarChar(16)
+  loading        String?      @db.VarChar(32)
+  vendor         String       @db.VarChar(120)
+  category       String       @db.VarChar(32)
+  party          String       @db.VarChar(16)
+  risk           String       @db.VarChar(24)
+  confidence     Int
+  action         String       @db.VarChar(24)
+  outcome        String       @db.VarChar(24)
+  recommendation String       @db.VarChar(500)
+  reason         String       @db.VarChar(500)
+  // Null when not measured: server scans never have them, browser reports
+  // only for files the browser exposes.
+  sizeBytes      Int?
+  durationMs     Int?
+  // Kind-specific facts (dimensions, viewport, pages seen on, ...).
+  details        Json?
+
+  @@index([scanId])
+}
+
+// Chrome UX Report field data (T-14), cached per shop, page and form factor
+// for a day (app/services/crux.server.js). `cacheKey` is a SHA-256 of the
+// requested URL and form factor (the URL itself is too long to index).
+// status: AVAILABLE (data is the parsed record) or UNAVAILABLE (CrUX has no
+// data for the page nor its origin; data is null).
+model CruxSnapshot {
+  id         String   @id @default(cuid())
+  shopId     String
+  shop       Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  cacheKey   String   @db.VarChar(64)
+  url        String   @db.VarChar(2048)
+  formFactor String   @db.VarChar(10)
+  status     String   @db.VarChar(20)
+  data       Json?
+  fetchedAt  DateTime @default(now())
+
+  @@unique([shopId, cacheKey])
+}
+
+// One Core Web Vitals measurement from a real visitor's browser (T-29),
+// received through the App Proxy (routes/proxy.rum.jsx). No URL, no visitor
+// identifier, no IP address: only the page type, device class, metric and
+// value. Kept 7 days, then deleted by the daily cleanup job.
+model RumSample {
+  id        String   @id @default(cuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  pageType  String   @db.VarChar(20)
+  device    String   @db.VarChar(10)
+  metric    String   @db.VarChar(8)
+  value     Float
+  createdAt DateTime @default(now())
+
+  @@index([shopId, createdAt])
+  @@index([createdAt])
+}
+
+// Daily RUM aggregate per page type, device and metric (T-29): exact p75 of
+// that day's samples and counts per rating. Kept 90 days.
+model RumDaily {
+  id        String   @id @default(cuid())
+  shopId    String
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  day       DateTime @db.Date
+  pageType  String   @db.VarChar(20)
+  device    String   @db.VarChar(10)
+  metric    String   @db.VarChar(8)
+  count     Int
+  p75       Float
+  good      Int
+  needsWork Int
+  poor      Int
+  updatedAt DateTime @updatedAt
+
+  @@unique([shopId, day, pageType, device, metric])
+  @@index([day])
+}
+
+enum ScheduleFrequency {
+  DAILY
+  WEEKLY
+}
+
+// A recurring audit (T-30). The scheduler job (app/jobs/scheduler.server.js)
+// starts due schedules; nextRunAt is computed in the shop's time zone.
+model AuditSchedule {
+  id          String            @id @default(cuid())
+  shopId      String
+  shop        Shop              @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  url         String            @db.VarChar(2048)
+  pageType    String            @db.VarChar(20)
+  device      AuditDevice
+  frequency   ScheduleFrequency
+  // Local hour (0-23) and, for weekly schedules, weekday (0 = Sunday).
+  hour        Int
+  weekday     Int?
+  timezone    String            @db.VarChar(64)
+  enabled     Boolean           @default(true)
+  nextRunAt   DateTime
+  lastRunAt   DateTime?
+  lastAuditId String?           @db.VarChar(32)
+  // STARTED, SKIPPED (an audit was already active) or FAILED, with a
+  // merchant-safe reason.
+  lastOutcome String?           @db.VarChar(20)
+  lastMessage String?           @db.VarChar(300)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  audits      AuditRun[]
+
+  @@index([enabled, nextRunAt])
+  @@index([shopId])
+}
+
+// An in-app regression alert (T-30): a scheduled audit measured clearly worse
+// than the median of the previous comparable audits.
+model AuditAlert {
+  id            String    @id @default(cuid())
+  shopId        String
+  shop          Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  auditId       String
+  audit         AuditRun  @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  metric        String    @db.VarChar(32)
+  message       String    @db.VarChar(500)
+  // { baseline, current, change, threshold, baselineAuditIds }
+  details       Json
+  dismissedAt   DateTime?
+  // An open alert (not dismissed, not resolved) stops later scheduled audits
+  // of the same schedule from raising the same metric again; latestAuditId
+  // is the newest audit that still showed the regression. resolvedAt is set
+  // when a later scheduled audit no longer shows it.
+  latestAuditId String?   @db.VarChar(32)
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@unique([auditId, metric])
+  @@index([shopId, createdAt])
+}
+
+// A Fix Center action and its lifecycle (app/fixes/fix-actions.server.js).
+// fixType: RUNTIME (a Konvert setting), THEME_CODE (an edit to an unpublished
+// theme, with a backup) or MANUAL (guided; the merchant does it).
+// status: AVAILABLE, AWAITING_APPROVAL, APPROVED, APPLYING, APPLIED,
+// VERIFICATION_PENDING, VERIFIED, FAILED, ROLLED_BACK or REJECTED.
+model FixAction {
+  id                  String    @id @default(cuid())
+  shopId              String
+  shop                Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  issueKey            String    @db.VarChar(64)
+  fixType             String    @db.VarChar(20)
+  status              String    @db.VarChar(24)
+  title               String    @db.VarChar(255)
+  // What will change: for THEME_CODE the theme, file and exact before/after
+  // lines; for RUNTIME the setting; for MANUAL the steps.
+  proposal            Json
+  // The audit whose evidence led to the action, and the later audit that
+  // verified it (or not).
+  auditId             String?   @db.VarChar(32)
+  verificationAuditId String?   @db.VarChar(32)
+  themeId             String?   @db.VarChar(32)
+  fileKey             String?   @db.VarChar(255)
+  // The file's full content before the change, and its SHA-256, so a
+  // rollback restores exactly what was there.
+  backupContent       String?   @db.LongText
+  backupChecksum      String?   @db.VarChar(64)
+  error               String?   @db.VarChar(500)
+  approvedAt          DateTime?
+  appliedAt           DateTime?
+  verifiedAt          DateTime?
+  rolledBackAt        DateTime?
+  // Every status change, oldest first: [{ status, at, note? }]. The dates
+  // above keep only the latest of each; this keeps retries visible.
+  history             Json?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([shopId, createdAt])
+  @@index([shopId, issueKey])
 }

@@ -189,8 +189,15 @@ const fakeDb = (saved) => ({
   auditRun: {
     updateMany: async () => {},
     count: async () => 0,
+    aggregate: async () => ({ _sum: { psiRequests: 0 } }),
+    findMany: async () => [],
     create: async () => ({ id: "audit-1" }),
-    update: async ({ data }) => saved.push(data),
+    // Records outcome updates; the PageSpeed request counter (T-16 quota)
+    // is checked separately below.
+    update: async ({ data }) => {
+      if ("psiRequests" in data) saved.requests = (saved.requests ?? 0) + 1;
+      else saved.push(data);
+    },
   },
 });
 
@@ -228,6 +235,7 @@ test("a failed audit is saved and logged without secrets, and not retried", asyn
 
     assert.deepEqual(result, { auditId: "audit-1" });
     assert.equal(calls, 1);
+    assert.equal(saved.requests, 1, "the request sent to Google is counted");
     assert.equal(saved.length, 1);
     assert.equal(saved[0].status, "FAILED");
     assert.equal(saved[0].errorMessage.includes(SECRET), false);

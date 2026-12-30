@@ -4,10 +4,22 @@ import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { authenticate } from "../shopify.server";
 import { SECTIONS } from "../navigation/sections";
 
-// Layout for every /app/* page: it checks the Shopify session and draws the
-// sidebar navigation. Pages that read store data must also call
-// authenticate.admin in their own loader, because React Router runs loaders in
-// parallel and may skip this one during client-side navigation.
+/**
+ * @file Layout for every /app/* page, the part of the app shown inside
+ * Shopify Admin.
+ *
+ * - Loader: checks the Shopify session (shopify.server.js) and passes the
+ *   app's public client ID to App Bridge.
+ * - AppProvider: loads App Bridge and the Polaris web components (`<s-*>`
+ *   elements) used by every page below it.
+ * - `<s-app-nav>`: the sidebar, built from navigation/sections.js.
+ * - ErrorBoundary and headers: let the Shopify library finish authentication
+ *   redirects that it throws as responses.
+ */
+
+// Pages that read store data must also call authenticate.admin in their own
+// loader, because React Router runs loaders in parallel and may skip this one
+// during client-side navigation.
 export const loader = async ({ request }) => {
   await authenticate.admin(request);
 

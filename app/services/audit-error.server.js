@@ -1,11 +1,18 @@
-// How audit failures are classified. Every failure gets:
-// - `code`: a stable name for logs, tests and later retry logic,
-// - `message`: text that is safe to show a merchant and to store,
-// - `retryable`: true only if trying again later could succeed by itself.
-//
-// Nothing retries yet. The flag is there for the background worker.
+/**
+ * @file How audit failures are classified. Every failure gets:
+ * - `code`: a stable name for logs, tests and later retry logic,
+ * - `message`: text that is safe to show a merchant and to store,
+ * - `retryable`: true only if trying again later could succeed by itself.
+ *
+ * The background worker (app/jobs/run-job.server.js) retries a failed job
+ * only when its error is retryable.
+ *
+ * Used by every other audit service: url-safety, pagespeed and psi-report throw
+ * AuditErrors; run-audit turns anything else into one with classifyError and
+ * stores only its `message`. Has no dependencies of its own.
+ */
 
-// Treat these values as permanent: change a message freely, but not a code.
+/** Treat these values as permanent: change a message freely, but not a code. */
 export const ERROR_CODES = Object.freeze({
   INVALID_URL: "INVALID_URL", // malformed, unsupported or unknown website
   UNSAFE_URL: "UNSAFE_URL", // blocked to protect internal services
@@ -21,6 +28,7 @@ export const ERROR_CODES = Object.freeze({
   TIMEOUT: "TIMEOUT",
   NETWORK_ERROR: "NETWORK_ERROR",
   DATABASE_ERROR: "DATABASE_ERROR",
+  QUEUE_UNAVAILABLE: "QUEUE_UNAVAILABLE", // Redis (background jobs) unreachable
   INTERNAL_ERROR: "INTERNAL_ERROR",
 });
 
@@ -36,6 +44,13 @@ const TRANSIENT_DATABASE_CODES = [
   "P2034",
 ];
 
+/**
+ * Whether an HTTP status from Google or the audited page usually clears up by
+ * itself (500, 502, 503, 504). Used to set `retryable`.
+ *
+ * @param {number} status
+ * @returns {boolean}
+ */
 export const isTransientHttpStatus = (status) =>
   TRANSIENT_HTTP_STATUSES.includes(status);
 
@@ -45,6 +60,11 @@ export const isTransientHttpStatus = (status) =>
  * traces, API keys and internal details never reach the browser.
  *
  * `retryable` is false unless a caller explicitly says otherwise.
+ *
+ * @param {string} message Merchant-facing text. Must not contain secrets,
+ *   raw upstream responses or internal details.
+ * @param {{ code?: string, retryable?: boolean }} [options] `code` is one of
+ *   ERROR_CODES (default INTERNAL_ERROR).
  */
 export class AuditError extends Error {
   constructor(
@@ -58,8 +78,15 @@ export class AuditError extends Error {
   }
 }
 
-// Turns anything that was thrown into an AuditError. The original message is
-// deliberately dropped: it may contain queries, hosts or request details.
+/**
+ * Turns anything that was thrown into an AuditError. The original message is
+ * deliberately dropped: it may contain queries, hosts or request details.
+ *
+ * @param {unknown} error Anything caught while running an audit.
+ * @returns {AuditError} The same error if it already is an AuditError;
+ *   otherwise DATABASE_ERROR for Prisma errors (retryable only for connection
+ *   or busy codes) or INTERNAL_ERROR for anything else.
+ */
 export function classifyError(error) {
   if (error instanceof AuditError) return error;
 

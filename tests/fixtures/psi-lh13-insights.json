@@ -1,0 +1,598 @@
+{
+ "_note": "Trimmed from one real PageSpeed Insights v5 response (Lighthouse 13.8.0, mobile) of a public Shopify storefront, fetched 2026-12-18. Only these audits are kept, lists are shortened and host names are replaced; all values are as Google returned them.",
+ "lighthouseResult": {
+  "lighthouseVersion": "13.8.0",
+  "finalDisplayedUrl": "https://store.example/",
+  "runWarnings": [],
+  "categories": {
+   "performance": {
+    "score": 0.55,
+    "auditRefs": [
+     {
+      "id": "first-contentful-paint",
+      "weight": 10,
+      "group": "metrics",
+      "acronym": "FCP"
+     },
+     {
+      "id": "largest-contentful-paint",
+      "weight": 25,
+      "group": "metrics",
+      "acronym": "LCP"
+     },
+     {
+      "id": "total-blocking-time",
+      "weight": 30,
+      "group": "metrics",
+      "acronym": "TBT"
+     },
+     {
+      "id": "cumulative-layout-shift",
+      "weight": 25,
+      "group": "metrics",
+      "acronym": "CLS"
+     },
+     {
+      "id": "speed-index",
+      "weight": 10,
+      "group": "metrics",
+      "acronym": "SI"
+     },
+     {
+      "id": "image-delivery-insight",
+      "weight": 0,
+      "group": "insights"
+     },
+     {
+      "id": "lcp-breakdown-insight",
+      "weight": 0,
+      "group": "insights"
+     },
+     {
+      "id": "lcp-discovery-insight",
+      "weight": 0,
+      "group": "insights"
+     },
+     {
+      "id": "render-blocking-insight",
+      "weight": 0,
+      "group": "insights"
+     },
+     {
+      "id": "third-parties-insight",
+      "weight": 0,
+      "group": "insights"
+     }
+    ]
+   }
+  },
+  "audits": {
+   "lcp-breakdown-insight": {
+    "id": "lcp-breakdown-insight",
+    "title": "LCP breakdown",
+    "score": 0,
+    "scoreDisplayMode": "numeric",
+    "metricSavings": {
+     "LCP": 0
+    },
+    "details": {
+     "type": "list",
+     "items": [
+      {
+       "items": [
+        {
+         "duration": 21.199,
+         "label": "Time to first byte",
+         "subpart": "timeToFirstByte"
+        },
+        {
+         "label": "Resource load delay",
+         "subpart": "resourceLoadDelay",
+         "duration": 479.568
+        },
+        {
+         "duration": 75.747,
+         "subpart": "resourceLoadDuration",
+         "label": "Resource load duration"
+        },
+        {
+         "duration": 2977.721,
+         "label": "Element render delay",
+         "subpart": "elementRenderDelay"
+        }
+       ],
+       "type": "table",
+       "headings": [
+        {
+         "valueType": "text",
+         "label": "Subpart",
+         "key": "label"
+        },
+        {
+         "key": "duration",
+         "valueType": "ms",
+         "label": "Duration"
+        }
+       ]
+      },
+      {
+       "snippet": "<img fetchpriority=\"auto\" alt=\"\" class=\"block md:hidden w-full h-full object-cover\" height=\"1846\" loading=\"eager\" src=\"//store.example/cdn/shop/files/25Q4_Holiday_Site_Homepage_Hero_Group_Mo…\" width=\"1024\">",
+       "nodeLabel": "ul.swiper-wrapper > li.swiper-slide > span.hidden > img.block",
+       "type": "node",
+       "boundingRect": {
+        "width": 392,
+        "left": 10,
+        "top": 41,
+        "bottom": 701,
+        "height": 660,
+        "right": 402
+       },
+       "path": "2,HTML,1,BODY,10,MAIN,0,SECTION,0,DIV,0,DIV,0,UL,0,LI,1,SPAN,0,IMG",
+       "lhId": "page-0-IMG",
+       "selector": "ul.swiper-wrapper > li.swiper-slide > span.hidden > img.block"
+      }
+     ]
+    }
+   },
+   "lcp-discovery-insight": {
+    "id": "lcp-discovery-insight",
+    "title": "LCP request discovery",
+    "score": 0,
+    "scoreDisplayMode": "numeric",
+    "metricSavings": {
+     "LCP": 0
+    },
+    "details": {
+     "items": [
+      {
+       "type": "checklist",
+       "items": {
+        "eagerlyLoaded": {
+         "value": true,
+         "label": "LCP resources shouldn’t use loading=lazy"
+        },
+        "requestDiscoverable": {
+         "label": "Request is discoverable in initial document",
+         "value": true
+        },
+        "priorityHinted": {
+         "value": false,
+         "label": "fetchpriority=high should be applied"
+        }
+       }
+      },
+      {
+       "selector": "ul.swiper-wrapper > li.swiper-slide > span.hidden > img.block",
+       "boundingRect": {
+        "height": 660,
+        "width": 392,
+        "left": 10,
+        "right": 402,
+        "bottom": 701,
+        "top": 41
+       },
+       "nodeLabel": "ul.swiper-wrapper > li.swiper-slide > span.hidden > img.block",
+       "snippet": "<img fetchpriority=\"auto\" alt=\"\" class=\"block md:hidden w-full h-full object-cover\" height=\"1846\" loading=\"eager\" src=\"//store.example/cdn/shop/files/25Q4_Holiday_Site_Homepage_Hero_Group_Mo…\" width=\"1024\">",
+       "path": "2,HTML,1,BODY,10,MAIN,0,SECTION,0,DIV,0,DIV,0,UL,0,LI,1,SPAN,0,IMG",
+       "lhId": "page-0-IMG",
+       "type": "node"
+      }
+     ],
+     "type": "list"
+    },
+    "numericValue": 0,
+    "numericUnit": "millisecond"
+   },
+   "render-blocking-insight": {
+    "id": "render-blocking-insight",
+    "title": "Render-blocking requests",
+    "score": 0,
+    "scoreDisplayMode": "metricSavings",
+    "displayValue": "Est savings of 310 ms",
+    "metricSavings": {
+     "LCP": 0,
+     "FCP": 300
+    },
+    "details": {
+     "type": "table",
+     "headings": [
+      {
+       "key": "url",
+       "valueType": "url",
+       "label": "URL"
+      },
+      {
+       "valueType": "bytes",
+       "label": "Transfer Size",
+       "key": "totalBytes"
+      },
+      {
+       "valueType": "timespanMs",
+       "key": "wastedMs",
+       "label": "Duration"
+      }
+     ],
+     "items": [
+      {
+       "url": "https://store.example/cdn/shop/t/4159/assets/theme.css",
+       "totalBytes": 32953,
+       "wastedMs": 316
+      },
+      {
+       "url": "https://store.example/cdn/shop/t/4159/assets/ab-quick-add.css?v=180974683392366469711792778636",
+       "totalBytes": 3296
+      },
+      {
+       "url": "https://store.example/cdn/shopifycloud/portable-wallets/latest/accelerated-checkout-backwards-compat.css",
+       "totalBytes": 2915
+      },
+      {
+       "totalBytes": 2683,
+       "url": "https://store.example/cdn/shop/t/4159/assets/cart-drawer-section.css"
+      }
+     ]
+    },
+    "numericValue": 305,
+    "numericUnit": "millisecond"
+   },
+   "third-parties-insight": {
+    "id": "third-parties-insight",
+    "title": "3rd parties",
+    "score": 1,
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "table",
+     "isEntityGrouped": true,
+     "items": [
+      {
+       "entity": "Google Tag Manager",
+       "transferSize": 1253344,
+       "mainThreadTime": 712.791,
+       "subItems": {
+        "type": "subitems",
+        "items": [
+         {
+          "url": "https://www.googletagmanager.com/gtm.js?id=GTM-TH8KRSBJ",
+          "transferSize": 204568,
+          "mainThreadTime": 206.694
+         },
+         {
+          "mainThreadTime": 122.164,
+          "transferSize": 193806,
+          "url": "https://www.googletagmanager.com/gtag/js?id=G-KB1068K0E6&cx=c&gtm=4e6cg1"
+         }
+        ]
+       }
+      },
+      {
+       "mainThreadTime": 55.172,
+       "transferSize": 326502,
+       "subItems": {
+        "type": "subitems",
+        "items": [
+         {
+          "url": "https://cdn.shopify.com/extensions/01a28500-7306-73b4-ba50-d80624fe075c/gdpr-backpack-1013/assets/consentmo_cookie_consent.js",
+          "transferSize": 50484,
+          "mainThreadTime": 20.993
+         },
+         {
+          "url": "https://cdn.shopify.com/extensions/01a28500-7306-73b4-ba50-d80624fe075c/gdpr-backpack-1013/assets/410.consentmo.js",
+          "mainThreadTime": 12.792,
+          "transferSize": 2078
+         }
+        ]
+       },
+       "entity": "Shopify"
+      },
+      {
+       "entity": "Attentive",
+       "transferSize": 1539170,
+       "subItems": {
+        "type": "subitems",
+        "items": [
+         {
+          "url": "https://creatives.attn.tv/creatives-dynamic/multiPage/assets/index-Dq50vHsH.js",
+          "transferSize": 142053,
+          "mainThreadTime": 37.585
+         },
+         {
+          "url": "https://creatives.attn.tv/creatives-dynamic/multiPage/index.html",
+          "transferSize": 1702,
+          "mainThreadTime": 0.815
+         }
+        ]
+       },
+       "mainThreadTime": 39.614
+      },
+      {
+       "transferSize": 63849,
+       "subItems": {
+        "type": "subitems",
+        "items": [
+         {
+          "url": "https://adsagentclientafd-b7hqhjdrf3fpeqh2.b01.azurefd.net/assets/chunk-config-CSBABrGf.js",
+          "mainThreadTime": 8.795,
+          "transferSize": 2049
+         },
+         {
+          "mainThreadTime": 2.869,
+          "url": "https://adsagentclientafd-b7hqhjdrf3fpeqh2.b01.azurefd.net/assets/chunk-platform-PqGJCFEh.js",
+          "transferSize": 8150
+         }
+        ]
+       },
+       "entity": "azurefd.net",
+       "mainThreadTime": 16.371
+      }
+     ],
+     "headings": [
+      {
+       "label": "3rd party",
+       "key": "entity",
+       "subItemsHeading": {
+        "valueType": "url",
+        "key": "url"
+       },
+       "valueType": "text"
+      },
+      {
+       "label": "Transfer size",
+       "valueType": "bytes",
+       "subItemsHeading": {
+        "key": "transferSize"
+       },
+       "key": "transferSize",
+       "granularity": 1
+      },
+      {
+       "subItemsHeading": {
+        "key": "mainThreadTime"
+       },
+       "granularity": 1,
+       "label": "Main thread time",
+       "valueType": "ms",
+       "key": "mainThreadTime"
+      }
+     ]
+    }
+   },
+   "image-delivery-insight": {
+    "id": "image-delivery-insight",
+    "title": "Improve image delivery",
+    "score": 0.5,
+    "scoreDisplayMode": "metricSavings",
+    "displayValue": "Est savings of 2,247 KiB",
+    "metricSavings": {
+     "LCP": 0,
+     "FCP": 0
+    },
+    "details": {
+     "items": [
+      {
+       "totalBytes": 960050,
+       "wastedBytes": 884317,
+       "url": "https://cdn.vendor.example/brand/US-BG_2b1d74e7.png",
+       "node": {
+        "snippet": "<div id=\"contentframe\" class=\"css-1ftjong\">",
+        "type": "node",
+        "path": "1,HTML,1,BODY,1,DIV,0,DIV,0,MAIN,0,DIV,0,DIV,1,DIV",
+        "nodeLabel": "Up To\n60% Off\nSelect styles during the Holiday Sale.\nEmail Address\nCONTINUE",
+        "selector": "main#mainContent > div#overlayContainer > div#page1 > div#contentframe",
+        "lhId": "page-0-DIV",
+        "boundingRect": {
+         "height": 521,
+         "left": 16,
+         "bottom": 672,
+         "width": 380,
+         "top": 151,
+         "right": 396
+        }
+       },
+       "subItems": {
+        "type": "subitems",
+        "items": [
+         {
+          "wastedBytes": 884317,
+          "reason": "Using a modern image format (WebP, AVIF) or increasing the image compression could improve this image’s download size"
+         }
+        ]
+       }
+      },
+      {
+       "totalBytes": 411928,
+       "wastedBytes": 395026,
+       "node": {
+        "path": "1,HTML,1,BODY,1,DIV,0,DIV,0,MAIN,0,DIV,0,DIV,1,DIV,0,DIV,0,DIV,1,DIV,0,IMG",
+        "snippet": "<img src=\"https://cdn.vendor.example/brand/A12526_26Q2_Varsity-Terralux-Light-Grey…\" alt=\"brand Shoe\" class=\"css-1ns5yl\">",
+        "nodeLabel": "brand Shoe",
+        "type": "node",
+        "lhId": "page-5-IMG",
+        "boundingRect": {
+         "left": 78,
+         "right": 334,
+         "bottom": 356,
+         "top": 226,
+         "width": 255,
+         "height": 130
+        },
+        "selector": "div#content > div#fieldCaptureHeaderBlock > div#above-image-0 > img.css-1ns5yl"
+       },
+       "url": "https://cdn.vendor.example/brand/A12526_26Q2_Varsity-Terralux-Light-Grey-Light-Grey-Sole_PDP_LEFT%201_cca28aed.png",
+       "subItems": {
+        "items": [
+         {
+          "wastedBytes": 323181,
+          "reason": "Using a modern image format (WebP, AVIF) or increasing the image compression could improve this image’s download size"
+         },
+         {
+          "wastedBytes": 333473,
+          "reason": "This image file is larger than it needs to be (1024x520) for its displayed dimensions (447x227). Use responsive images to reduce the image download size."
+         }
+        ],
+        "type": "subitems"
+       }
+      },
+      {
+       "totalBytes": 402422,
+       "node": {
+        "snippet": "<img fetchpriority=\"auto\" alt=\"\" class=\"object-cover size-full object-top md:object-center transition duration-900…\" height=\"1535\" loading=\"lazy\" src=\"//store.example/cdn/shop/files/Men_s_Cruiser_-_Shadow_Blue_Natural_Whit…\" width=\"1024\">",
+        "path": "2,HTML,1,BODY,10,MAIN,5,SECTION,0,DIV,0,DIV,1,DIV,0,IMG",
+        "selector": "div.my-10 > div.grid > div.group > img.object-cover",
+        "type": "node",
+        "lhId": "page-9-IMG",
+        "nodeLabel": "div.my-10 > div.grid > div.group > img.object-cover",
+        "boundingRect": {
+         "right": 402,
+         "height": 560,
+         "width": 392,
+         "top": 2219,
+         "bottom": 2779,
+         "left": 10
+        }
+       },
+       "subItems": {
+        "items": [
+         {
+          "wastedBytes": 152761,
+          "reason": "Increasing the image compression factor could improve this image’s download size"
+         },
+         {
+          "reason": "This image file is larger than it needs to be (1024x1463) for its displayed dimensions (686x1029). Use responsive images to reduce the image download size.",
+          "wastedBytes": 212787
+         }
+        ],
+        "type": "subitems"
+       },
+       "url": "https://store.example/cdn/shop/files/Men_s_Cruiser_-_Shadow_Blue_Natural_White_Sole_-A12856M110_PROMO_TILE.jpg?v=1793129044&width=1024",
+       "wastedBytes": 284773
+      },
+      {
+       "node": {
+        "path": "2,HTML,1,BODY,10,MAIN,5,SECTION,0,DIV,0,DIV,2,DIV,0,IMG",
+        "type": "node",
+        "lhId": "page-10-IMG",
+        "boundingRect": {
+         "height": 560,
+         "bottom": 3371,
+         "right": 402,
+         "width": 392,
+         "left": 10,
+         "top": 2811
+        },
+        "nodeLabel": "div.my-10 > div.grid > div.group > img.object-cover",
+        "selector": "div.my-10 > div.grid > div.group > img.object-cover",
+        "snippet": "<img fetchpriority=\"auto\" alt=\"\" class=\"object-cover size-full object-top md:object-center transition duration-900…\" height=\"1533\" loading=\"lazy\" src=\"//store.example/cdn/shop/files/Women_s_Wool_Cruiser_Waterproof_-_Natura…\" width=\"1024\">"
+       },
+       "totalBytes": 298136,
+       "subItems": {
+        "items": [
+         {
+          "reason": "Increasing the image compression factor could improve this image’s download size",
+          "wastedBytes": 48538
+         },
+         {
+          "reason": "This image file is larger than it needs to be (1024x1462) for its displayed dimensions (686x1027). Use responsive images to reduce the image download size.",
+          "wastedBytes": 157885
+         }
+        ],
+        "type": "subitems"
+       },
+       "wastedBytes": 180718,
+       "url": "https://store.example/cdn/shop/files/Women_s_Wool_Cruiser_Waterproof_-_Natural_Black_Natural_Black_Sole_-A11779W090_MOBILE_BANNER.jpg?v=1793820550&width=1024"
+      }
+     ],
+     "type": "table",
+     "headings": [
+      {
+       "valueType": "node",
+       "key": "node"
+      },
+      {
+       "key": "url",
+       "subItemsHeading": {
+        "key": "reason",
+        "valueType": "text"
+       },
+       "label": "URL",
+       "valueType": "url"
+      },
+      {
+       "label": "Resource Size",
+       "key": "totalBytes",
+       "valueType": "bytes"
+      },
+      {
+       "valueType": "bytes",
+       "key": "wastedBytes",
+       "subItemsHeading": {
+        "key": "wastedBytes",
+        "valueType": "bytes"
+       },
+       "label": "Est Savings"
+      }
+     ],
+     "debugData": {
+      "wastedBytes": 2301038,
+      "type": "debugdata"
+     }
+    },
+    "numericValue": 2301038,
+    "numericUnit": "byte"
+   },
+   "largest-contentful-paint": {
+    "id": "largest-contentful-paint",
+    "title": "Largest Contentful Paint",
+    "score": 0,
+    "scoreDisplayMode": "numeric",
+    "displayValue": "10.6 s",
+    "numericValue": 10576.024848216506,
+    "numericUnit": "millisecond"
+   },
+   "cumulative-layout-shift": {
+    "id": "cumulative-layout-shift",
+    "title": "Cumulative Layout Shift",
+    "score": 0.99,
+    "scoreDisplayMode": "numeric",
+    "displayValue": "0.04",
+    "details": {
+     "items": [
+      {
+       "newEngineResultDiffered": false,
+       "cumulativeLayoutShiftMainFrame": 0.005126017046368898
+      }
+     ],
+     "type": "debugdata"
+    },
+    "numericValue": 0.0396075040854721,
+    "numericUnit": "unitless"
+   },
+   "total-blocking-time": {
+    "id": "total-blocking-time",
+    "title": "Total Blocking Time",
+    "score": 0.67,
+    "scoreDisplayMode": "numeric",
+    "displayValue": "400 ms",
+    "numericValue": 403,
+    "numericUnit": "millisecond"
+   },
+   "first-contentful-paint": {
+    "id": "first-contentful-paint",
+    "title": "First Contentful Paint",
+    "score": 0.96,
+    "scoreDisplayMode": "numeric",
+    "displayValue": "1.5 s",
+    "numericValue": 1501.00290198149,
+    "numericUnit": "millisecond"
+   },
+   "speed-index": {
+    "id": "speed-index",
+    "title": "Speed Index",
+    "score": 0.02,
+    "scoreDisplayMode": "numeric",
+    "displayValue": "13.5 s",
+    "numericValue": 13509.607665231993,
+    "numericUnit": "millisecond"
+   }
+  }
+ }
+}

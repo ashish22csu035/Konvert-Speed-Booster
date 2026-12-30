@@ -1,0 +1,7 @@
+# Theme app extension: adds the Konvert Speed Booster app embed to a store's
+# theme without editing the merchant's theme files. Merchants turn it on in
+# the theme editor under App embeds.
+# https://shopify.dev/docs/apps/build/online-store/theme-app-extensions/configuration
+name = "speed-booster"
+type = "theme"
+uid = "867c089b-57be-298b-7b37-2ccf027dcbc80ce59a51"

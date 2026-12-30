@@ -1,3 +1,6 @@
+/* Styles for the public landing page (route.jsx in this folder). As a CSS
+   module, each class name is made unique to this page when it is built. */
+
 .index {
   /* Konvert brand green, dark enough for white text. */
   --brand-green: #0f6b47;

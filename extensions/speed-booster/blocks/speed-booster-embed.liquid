@@ -1,0 +1,31 @@
+{%- comment -%}
+  Konvert Speed Booster app embed. Rendered before </head> when the merchant
+  enables it under App embeds in the theme editor.
+
+  1. The storefront settings, published by the app as an app-data metafield
+     (app/services/storefront-config.server.js), are printed as inline JSON.
+     The storefront makes no request to the app's server. If the metafield is
+     missing, this prints `null`, and the runtime stays inactive.
+  2. The runtime core is loaded with `defer`, so it never blocks the page.
+     `data-observer-src` gives it the address of the observer bundle, which it
+     loads only while optimizations are on, after the page has loaded.
+     `data-rum-src` is the real-user monitoring bundle, loaded only when that
+     setting is on and only for a sample of page views; `data-page-type` (the
+     theme template's name, such as "product") is the only page detail it
+     reports. All files are generated from storefront/src
+     (npm run build:storefront).
+
+  Both elements have fixed IDs so the runtime, tests and people checking the
+  storefront can find them. The file name (speed-booster-embed) is the block
+  handle used by the admin's embed status check and theme editor deep link.
+{%- endcomment -%}
+<script type="application/json" id="konvert-speed-booster-config">{{ app.metafields.konvert_speed_booster.storefront_config.value | json }}</script>
+<script src="{{ 'konvert-speed-booster.js' | asset_url }}" id="konvert-speed-booster-runtime" data-observer-src="{{ 'konvert-speed-booster-observer.js' | asset_url }}" data-rum-src="{{ 'konvert-rum.js' | asset_url }}" data-page-type="{{ template.name | escape }}" defer></script>
+
+{% schema %}
+{
+  "name": "Konvert Speed Booster",
+  "target": "head",
+  "settings": []
+}
+{% endschema %}

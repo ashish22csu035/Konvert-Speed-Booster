@@ -1,5 +1,12 @@
-// Talks to Google's PageSpeed Insights API (v5). It only fetches the raw
-// response; psi-report.server.js turns it into the data we keep.
+/**
+ * @file Talks to Google's PageSpeed Insights API (v5). It only fetches the raw
+ * response; psi-report.server.js turns it into the data we keep.
+ *
+ * Called by run-audit.server.js after the URL has passed the checks in
+ * url-safety.server.js. Every failure is thrown as an AuditError
+ * (audit-error.server.js) with a merchant-safe message: Google's error text
+ * and the API key never appear in it.
+ */
 import {
   AuditError,
   ERROR_CODES,
@@ -47,6 +54,25 @@ function errorForHttpStatus(status, body) {
   });
 }
 
+/**
+ * Runs one PageSpeed Insights test (performance, accessibility, best
+ * practices and SEO) and returns Google's raw JSON. Makes one request and
+ * never retries.
+ *
+ * @param {object} options
+ * @param {string} options.url A URL already checked by url-safety.server.js.
+ * @param {"mobile" | "desktop"} options.strategy The device to emulate.
+ * @param {string} options.apiKey From getPageSpeedApiKey(). Sent in a header,
+ *   never in the URL.
+ * @param {typeof fetch} [options.fetchImpl] Replaced in tests.
+ * @param {number} [options.timeoutMs] Default 80 seconds.
+ * @returns {Promise<object>} The raw response (often over 1 MB). Pass it to
+ *   parsePageSpeedResponse.
+ * @throws {AuditError} CONFIGURATION_ERROR for a missing, malformed or
+ *   rejected key; RATE_LIMITED; TIMEOUT; NETWORK_ERROR; PAGE_NOT_ANALYSABLE;
+ *   UPSTREAM_SERVER_ERROR or UPSTREAM_REJECTED for other HTTP errors;
+ *   INVALID_RESPONSE for unreadable JSON.
+ */
 export async function fetchPageSpeed({
   url,
   strategy,

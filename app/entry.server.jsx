@@ -1,3 +1,13 @@
+/**
+ * @file Server-side rendering entry point, called by React Router for every
+ * document (full page) request. Data requests made by loaders and actions do
+ * not pass through here.
+ *
+ * It adds Shopify's required response headers (through shopify.server.js) and
+ * streams the rendered HTML. Bots and crawlers get the whole page in one piece
+ * (`onAllReady`); browsers start receiving HTML as soon as the shell is ready
+ * (`onShellReady`).
+ */
 import { PassThrough } from "stream";
 import { renderToPipeableStream } from "react-dom/server";
 import { ServerRouter } from "react-router";
@@ -5,6 +15,8 @@ import { createReadableStreamFromReadable } from "@react-router/node";
 import { isbot } from "isbot";
 import { addDocumentResponseHeaders } from "./shopify.server";
 
+// How long (ms) React Router waits for deferred data while streaming.
+// React Router reads this named export.
 export const streamTimeout = 5000;
 
 export default async function handleRequest(

@@ -1,0 +1,56 @@
+
+# Learn more about configuring your app:
+# https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "0aefae207699daad30f6e8f50bd390f3"
+name = "Konvert Speed Booster"
+
+# Placeholder for now. Configure the actual HTTPS URL before connecting
+# the app to Tech it!.
+application_url = "https://example.com"
+
+embedded = true
+
+[access_scopes]
+scopes = "read_themes,read_products,write_app_proxy"
+
+[auth]
+# Replace with the actual callback URL configured in your application.
+redirect_urls = ["https://example.com/api/auth"]
+
+[build]
+include_config_on_deploy = true
+automatically_update_urls_on_dev = true
+
+[webhooks]
+# Keep synchronized with API_VERSION in app/shopify.server.js
+api_version = "2026-07"
+
+[[webhooks.subscriptions]]
+uri = "/webhooks/app/uninstalled"
+topics = ["app/uninstalled"]
+
+[[webhooks.subscriptions]]
+uri = "/webhooks/app/scopes_update"
+topics = ["app/scopes_update"]
+
+# Mandatory privacy compliance webhooks
+[[webhooks.subscriptions]]
+uri = "/webhooks/compliance"
+compliance_topics = [
+  "customers/data_request",
+  "customers/redact",
+  "shop/redact"
+]
+
+[app_proxy]
+# Replace with the actual HTTPS application URL when configuring
+# the tunnel. Preserve the /proxy path.
+url = "https://example.com/proxy"
+prefix = "apps"
+subpath = "konvert"
+
+[network_access]
+# Populate with external origins contacted by the theme extension.
+# Empty is valid only if there are no external network requests.
+allowed_sources = []
