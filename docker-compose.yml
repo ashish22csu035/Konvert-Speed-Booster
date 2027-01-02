@@ -1,12 +1,108 @@
-# Local Redis for Konvert's background job queue (T-11). MySQL is not managed
-# here: it stays the application database, run as before.
+# Konvert Speed Booster.
 #
-#   docker compose up -d redis     start (data kept in the named volume)
-#   docker compose ps              shows "healthy" once Redis answers
-#   docker compose stop redis      stop, keeping queued jobs
+# Production (Ubuntu VPS), everything:
+#   docker compose up -d --build
+# Local development, only the queue (the app runs with `npm run dev`):
+#   docker compose up -d redis
 #
-# REDIS_PORT and REDIS_PASSWORD are read from .env (see .env.example).
+# Settings come from .env next to this file (see .env.example). Compose
+# prints them in `docker compose config`; use `docker compose config --quiet`
+# to check this file without showing secrets.
+#
+# MySQL is not started by default: DATABASE_URL points at your existing
+# server. To host MySQL here too, set COMPOSE_PROFILES=mysql in .env.
+
+x-app: &app
+  restart: unless-stopped
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  # Lets DATABASE_URL use host.docker.internal for a MySQL server installed
+  # on the same machine, outside Docker.
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+# The same database and queue for every container. Redis is always the
+# service below, whatever REDIS_HOST and REDIS_PORT say for local development.
+x-shared-environment: &shared-environment
+  DATABASE_URL: ${DATABASE_URL:-}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+  REDIS_DB: ${REDIS_DB:-0}
+  PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
+  STOREFRONT_CREDENTIALS_KEY: ${STOREFRONT_CREDENTIALS_KEY:-}
+
 services:
+  # Applies pending database migrations once, then exits. Web and worker
+  # start only after it succeeded.
+  migrate:
+    <<: *app
+    image: konvert-speed-booster-worker
+    build:
+      context: .
+      target: worker
+    restart: "no"
+    command: ["sh", "-c", "node scripts/check-env.mjs migrate && exec node node_modules/prisma/build/index.js migrate deploy"]
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
+
+  web:
+    <<: *app
+    image: konvert-speed-booster-web
+    build:
+      context: .
+      target: web
+    environment:
+      <<: *shared-environment
+      SHOPIFY_API_KEY: ${SHOPIFY_API_KEY:-}
+      SHOPIFY_API_SECRET: ${SHOPIFY_API_SECRET:-}
+      SHOPIFY_APP_URL: ${SHOPIFY_APP_URL:-}
+      SCOPES: ${SCOPES:-read_themes,read_products}
+    ports:
+      # Only this machine by default: HTTPS in front of it (a reverse proxy or
+      # tunnel) is set up separately.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    mem_limit: 512m
+    cpus: 1
+
+  # One worker, two jobs at a time. Each job is locked in Redis, so a second
+  # worker would be safe, but PageSpeed's quota is the real limit.
+  worker:
+    <<: *app
+    image: konvert-speed-booster-worker
+    build:
+      context: .
+      target: worker
+    environment:
+      <<: *shared-environment
+      CRUX_API_KEY: ${CRUX_API_KEY:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # The worker lets running audits finish for up to 90 s (SHUTDOWN_TIMEOUT_MS).
+    stop_grace_period: 100s
+    mem_limit: 512m
+    cpus: 1
+
   redis:
     image: redis:7-alpine
     container_name: konvert-redis
@@ -17,14 +113,14 @@ services:
     #   restarts of the container or of Docker.
     # - noeviction: BullMQ requires it; Redis must never drop job keys to
     #   free memory.
-    # The password is passed through the environment, not the command line
-    # shown by `docker compose config`.
+    # The password is passed through the environment, not the command line.
     command:
       - sh
       - -c
       - exec redis-server --appendonly yes --appendfsync everysec --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
     ports:
-      # Bound to this computer only; never reachable from the network.
+      # Bound to this computer only; never reachable from the network. The
+      # containers above do not use it, `npm run dev` and `npm run worker` do.
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - konvert-redis-data:/data
@@ -34,7 +130,37 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *logging
+
+  # Optional (COMPOSE_PROFILES=mysql). No published port: only the containers
+  # above reach it, as mysql:3306.
+  mysql:
+    image: mysql:8.4
+    profiles: ["mysql"]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-konvert_speed_booster}
+      MYSQL_USER: ${MYSQL_USER:-konvert}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - konvert-mysql-data:/var/lib/mysql
+    healthcheck:
+      # Over TCP: the image's temporary first-start server has no TCP port.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" -e 'SELECT 1' \"$$MYSQL_DATABASE\" >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    mem_limit: 1g
+    cpus: 1
+    logging: *logging
 
 volumes:
   konvert-redis-data:
     name: konvert-redis-data
+  konvert-mysql-data:
+    name: konvert-mysql-data

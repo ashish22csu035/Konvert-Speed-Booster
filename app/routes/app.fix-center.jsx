@@ -51,7 +51,8 @@ import { SECTIONS } from "../navigation/sections";
 
 async function currentIssues(shopDomain) {
   const [audit, findings] = await Promise.all([
-    findLatestCompletedAudit(db, shopDomain),
+    // Issues from an unconfirmed preview link audit could be the password page's.
+    findLatestCompletedAudit(db, shopDomain, { reliableOnly: true }),
     listScanFindings(db, shopDomain),
   ]);
   return { audit, findings, issues: buildFixList({ audit, scan: findings.scan, scanResources: findings.resources }) };

@@ -25,7 +25,23 @@
  * 3. On failure the error is classified (audit-error.server.js); only the
  *    merchant-safe message is stored. Retryable failures are retried by the
  *    worker; everything else ends as FAILED.
+ *
+ * Password-protected stores (decideAccess, before the audit is recorded):
+ * PageSpeed cannot enter the storefront password, so a protected store is
+ * audited through the theme preview link saved in Settings
+ * (storefront-access.server.js). The audit is recorded with accessMode
+ * PREVIEW_LINK and the plain page URL; the worker decrypts the link, builds
+ * the URL with the bypass token in memory only, checks it still opens the
+ * storefront and sends it to PageSpeed. Without a usable link the request is
+ * refused with a code the Audits page turns into a link to Settings. Public
+ * stores (accessMode PUBLIC) go through the same steps as before.
+ *
+ * Every PageSpeed result is then checked (audits/storefront-check.js): a
+ * result that shows the password page fails the audit; the outcome
+ * (STOREFRONT_CONFIRMED or UNVERIFIED) is saved with the report, and any
+ * bypass token left in the parsed report's strings is removed first.
  */
+import crypto from "node:crypto";
 import {
   AuditError,
   classifyError,
@@ -51,7 +67,21 @@ import {
   parsePublicUrl,
   validatePublicUrl,
 } from "./url-safety.server.js";
+import {
+  buildPreviewAuditUrl,
+  checkPreviewLink,
+  PREVIEW_LINK_EXPIRED_MESSAGE,
+  previewLinkSecrets,
+  readPreviewLink,
+  recordPreviewLinkCheck,
+} from "./storefront-access.server.js";
 import { enqueueJob } from "../jobs/queue.server.js";
+import {
+  CHECK_STATUSES,
+  checkAuditedPage,
+  combineStorefrontChecks,
+  redactAccessTokens,
+} from "../audits/storefront-check.js";
 import { jobIdFor } from "../jobs/run-job.server.js";
 import { AUDIT_MAX_ATTEMPTS } from "../audits/progress.js";
 import { buildMedianReport, MEDIAN_RUNS } from "../audits/median.js";
@@ -73,7 +103,84 @@ const defaultSteps = {
   validatePublicUrl,
   checkPageIsReachable,
   fetchPageSpeed,
+  readPreviewLink,
+  checkPreviewLink,
 };
+
+/** How PageSpeed reaches the page, saved as AuditRun.accessMode. */
+export const ACCESS_MODES = Object.freeze({ PUBLIC: "PUBLIC", PREVIEW_LINK: "PREVIEW_LINK" });
+
+/** Codes on a refused request that the Audits page answers with a link to Settings. */
+export const ACCESS_REFUSAL_CODES = Object.freeze({
+  PASSWORD_PROTECTED: "PASSWORD_PROTECTED",
+  PREVIEW_LINK_EXPIRED: "PREVIEW_LINK_EXPIRED",
+  PREVIEW_LINK_UNREADABLE: "PREVIEW_LINK_UNREADABLE",
+});
+
+export const PASSWORD_PROTECTED_MESSAGE =
+  "Your Shopify storefront is password-protected. To audit your actual storefront instead of the password page, add a theme preview link in Settings.";
+const UNREADABLE_LINK_MESSAGE =
+  "Your saved preview link can no longer be read (the app's encryption key changed). Save it again in Settings.";
+
+// The steps a caller left out keep their defaults, so callers (and tests)
+// that pass only the original three steps keep working.
+const withDefaults = (steps) => ({ ...defaultSteps, ...steps });
+
+/**
+ * Is the store password-protected, and if so can it be audited?
+ *
+ * Protected means the Admin API says so (`passwordEnabled`, from the Audits
+ * page), or the page redirects to /password. When the Admin API says the
+ * store is public nothing extra is requested, so public audits are
+ * unchanged. A failed preflight (timeout, network, server error) is not
+ * taken as protection: the audit goes ahead as before and the worker's own
+ * checks report the failure.
+ *
+ * @returns {Promise<{ mode: string } | { error: string, code: string }>}
+ */
+async function decideAccess({ db, shopDomain, safeUrl, target, steps }) {
+  const hint = target?.passwordEnabled;
+  if (hint === false) return { mode: ACCESS_MODES.PUBLIC };
+
+  let isProtected = hint === true;
+  if (!isProtected) {
+    try {
+      await steps.checkPageIsReachable(safeUrl);
+    } catch (error) {
+      isProtected = error instanceof AuditError && error.code === ERROR_CODES.PASSWORD_PAGE;
+    }
+  }
+  if (!isProtected) return { mode: ACCESS_MODES.PUBLIC };
+
+  const saved = await steps.readPreviewLink(db, { shopDomain });
+  if (saved.state === "none") {
+    return { error: PASSWORD_PROTECTED_MESSAGE, code: ACCESS_REFUSAL_CODES.PASSWORD_PROTECTED };
+  }
+  if (saved.state !== "ok") {
+    return { error: UNREADABLE_LINK_MESSAGE, code: ACCESS_REFUSAL_CODES.PREVIEW_LINK_UNREADABLE };
+  }
+
+  const liveThemeId = target?.theme?.role === "MAIN" ? target.theme.id : null;
+  try {
+    await steps.checkPreviewLink(buildPreviewAuditUrl(saved.link, safeUrl, liveThemeId));
+    await recordPreviewLinkCheck(db, { shopDomain }, {
+      status: "OK",
+      message: "The preview link opened your storefront for the last audit.",
+    });
+  } catch (error) {
+    if (error instanceof AuditError && error.code === ERROR_CODES.PASSWORD_PAGE) {
+      await recordPreviewLinkCheck(db, { shopDomain }, { status: "EXPIRED", message: PREVIEW_LINK_EXPIRED_MESSAGE });
+      return { error: PREVIEW_LINK_EXPIRED_MESSAGE, code: ACCESS_REFUSAL_CODES.PREVIEW_LINK_EXPIRED };
+    }
+    // A known, lasting problem (another theme rendered, page missing).
+    if (error instanceof AuditError && !error.retryable) return { error: error.message };
+    // Could not check now (network, timeout): the worker checks again. An
+    // unexpected error is not rethrown: its details could include the URL,
+    // and so the token. Only its type is logged.
+    if (!(error instanceof AuditError)) console.error(`Preview link check failed before queueing (${error?.name ?? "Error"}).`);
+  }
+  return { mode: ACCESS_MODES.PREVIEW_LINK };
+}
 
 // Logs only fixed names and flags: error messages could contain request or
 // database details, and the audited URL is the merchant's business.
@@ -91,7 +198,8 @@ function logFailure(auditId, error, failure, suffix = "") {
  * @returns {Promise<{ audit: object, safeUrl: string } | { error: string }>}
  * @throws Unexpected (database) errors.
  */
-async function prepareAudit({ db, shopDomain, url, device, steps, target, status, runCount = 1, scheduleId = null }) {
+async function prepareAudit({ db, shopDomain, url, device, steps: givenSteps, target, status, runCount = 1 }) {
+  const steps = withDefaults(givenSteps);
   if (!DEVICES.includes(device)) {
     return { error: "Choose Mobile or Desktop." };
   }
@@ -119,6 +227,9 @@ async function prepareAudit({ db, shopDomain, url, device, steps, target, status
     };
   }
 
+  const access = await decideAccess({ db, shopDomain, safeUrl, target, steps });
+  if (access.error) return access;
+
   // Recorded before calling Google, so a failed attempt stays in the history.
   try {
     const audit = await createRunningAudit(
@@ -130,7 +241,7 @@ async function prepareAudit({ db, shopDomain, url, device, steps, target, status
         pageType: target?.pageType ?? null,
         theme: target?.theme ?? null,
         runCount,
-        scheduleId,
+        accessMode: access.mode,
       },
       status,
     );
@@ -158,25 +269,152 @@ async function prepareAudit({ db, shopDomain, url, device, steps, target, status
  * @returns {Promise<object>} parsePageSpeedResponse's result.
  * @throws Any failure, for the caller to classify.
  */
-async function runPageSpeedOnce({ db, auditId, url, strategy, apiKey, steps }) {
+async function runPageSpeedOnce({ db, auditId, url, strategy, apiKey, steps, viaPreviewLink = false, secrets = [], run = 1 }) {
   // Counted before sending, so failed requests count against the quota too.
   // A missing key sends nothing, so nothing is counted.
   if (apiKey) await recordPsiRequest(db, auditId);
-  const response = await steps.fetchPageSpeed({ url, strategy, apiKey });
-  const report = parsePageSpeedResponse(response);
+  const requestId = crypto.randomUUID();
+  const meta = {};
+  const started = new Date();
+  const response = await steps.fetchPageSpeed({ url: withRunMarker(url, requestId), strategy, apiKey, meta });
+  const completed = new Date();
+  const parsed = parsePageSpeedResponse(response);
+  // The marker comes back in the final URL and in Google's warnings.
+  const report = stripRunMarker(parsed, requestId);
+  const psiRequest = {
+    run,
+    requestId,
+    startedAt: meta.startedAt ?? started.toISOString(),
+    completedAt: meta.completedAt ?? completed.toISOString(),
+    durationMs: completed.getTime() - started.getTime(),
+    // Null when the request function did not report it (test doubles).
+    httpStatus: meta.httpStatus ?? null,
+    // Google's own time for this Lighthouse run: two runs with the same one
+    // are the same run served twice (see assertIndependentRun).
+    fetchTime: typeof response?.lighthouseResult?.fetchTime === "string" ? response.lighthouseResult.fetchTime : null,
+    analysisUTCTimestamp: typeof response?.analysisUTCTimestamp === "string" ? response.analysisUTCTimestamp : null,
+  };
 
   // Google's browser may follow further redirects (for example in
   // JavaScript), so the page it ended on is checked as well.
   if (report.finalUrl) {
     const endedOn = parsePublicUrl(report.finalUrl);
-    if (endedOn.pathname === "/password") {
-      throw new AuditError(
-        "PageSpeed was sent to the password page, so these results would not describe your store.",
-        { code: ERROR_CODES.PASSWORD_PAGE },
-      );
-    }
+    if (endedOn.pathname === "/password") throw passwordPageError(viaPreviewLink);
   }
-  return report;
+  // A result can end on a normal-looking URL and still show the password
+  // page, so its content is checked too.
+  const storefrontCheck = checkAuditedPage(response);
+  if (storefrontCheck.status === CHECK_STATUSES.PASSWORD_PAGE) throw passwordPageError(viaPreviewLink);
+  // The preview URL's token can come back in URLs inside the report.
+  return { ...redactAccessTokens(report, secrets), storefrontCheck, psiRequest };
+}
+
+// Each PageSpeed request gets its own query parameter. PageSpeed caches
+// results "for a short period of time" (Google's FAQ, no duration given)
+// and answered the second and third request of an audit with the first
+// run's result, so the three runs were one run shown three times. A unique
+// address makes each request a new Lighthouse run. Shopify ignores unknown
+// parameters. The marker is never stored: stripRunMarker removes it.
+export const RUN_MARKER_PARAM = "ksb_run";
+
+function withRunMarker(url, requestId) {
+  const hashAt = url.indexOf("#");
+  const base = hashAt === -1 ? url : url.slice(0, hashAt);
+  const hash = hashAt === -1 ? "" : url.slice(hashAt);
+  return `${base}${base.includes("?") ? "&" : "?"}${RUN_MARKER_PARAM}=${requestId}${hash}`;
+}
+
+function stripRunMarker(value, requestId) {
+  const marker = `${RUN_MARKER_PARAM}=${requestId}`;
+  const strip = (item) => {
+    if (typeof item === "string") {
+      return item.split(`?${marker}&`).join("?").split(`?${marker}`).join("").split(`&${marker}`).join("");
+    }
+    if (Array.isArray(item)) return item.map(strip);
+    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, strip(entry)]));
+    return item;
+  };
+  return strip(value);
+}
+
+/**
+ * Refuses a run that is an earlier run served again: same Lighthouse
+ * fetchTime as a run already kept. Retryable, so the worker tries again
+ * later (keeping the runs it has); after the last attempt the audit fails
+ * rather than showing one result as several runs.
+ *
+ * @param {object} report The new run.
+ * @param {object[]} runs The runs kept so far.
+ * @throws {AuditError} DUPLICATE_RUN
+ */
+export function assertIndependentRun(report, runs) {
+  const fetchTime = report.psiRequest?.fetchTime;
+  if (!fetchTime) return;
+  if (runs.some((run) => run.psiRequest?.fetchTime === fetchTime)) {
+    throw new AuditError(
+      "PageSpeed returned a copy of an earlier run instead of testing the page again. The audit will try again shortly.",
+      { code: ERROR_CODES.DUPLICATE_RUN, retryable: true },
+    );
+  }
+}
+
+function passwordPageError(viaPreviewLink) {
+  return new AuditError(
+    viaPreviewLink
+      ? PREVIEW_LINK_EXPIRED_MESSAGE
+      : "PageSpeed was sent to the password page, so these results would not describe your store.",
+    { code: ERROR_CODES.PASSWORD_PAGE },
+  );
+}
+
+/**
+ * The URL to send PageSpeed. Public audits: the requested URL after its
+ * redirects (or the requested URL itself for theme previews), as before.
+ * Preview link audits: the saved link applied to the audited page, checked
+ * first; the result holds the bypass token and stays in memory.
+ *
+ * @param {{ db: object, audit: object, steps: object, keepRequestedUrl: boolean }} options
+ * @returns {Promise<{ url: string, viaPreviewLink: boolean, secrets: string[] }>}
+ *   `secrets`: the token's forms, removed from the report before saving.
+ * @throws {AuditError} PASSWORD_PAGE when no usable link is saved or it has
+ *   expired (the link is then marked EXPIRED); the check's other errors.
+ */
+async function resolvePageSpeedUrl({ db, audit, steps, keepRequestedUrl }) {
+  if (audit.accessMode !== ACCESS_MODES.PREVIEW_LINK) {
+    const reachedUrl = await steps.checkPageIsReachable(audit.requestedUrl);
+    return { url: keepRequestedUrl ? audit.requestedUrl : reachedUrl, viaPreviewLink: false, secrets: [] };
+  }
+
+  const saved = await steps.readPreviewLink(db, { shopId: audit.shopId });
+  if (saved.state !== "ok") {
+    throw new AuditError(saved.state === "none" ? PASSWORD_PROTECTED_MESSAGE : UNREADABLE_LINK_MESSAGE, {
+      code: ERROR_CODES.PASSWORD_PAGE,
+    });
+  }
+  const liveThemeId = audit.themeRole === "MAIN" ? audit.themeId : null;
+  const url = buildPreviewAuditUrl(saved.link, audit.requestedUrl, liveThemeId);
+  try {
+    await steps.checkPreviewLink(url);
+  } catch (error) {
+    if (error instanceof AuditError && error.code === ERROR_CODES.PASSWORD_PAGE) {
+      await recordPreviewLinkCheck(db, { shopId: audit.shopId }, { status: "EXPIRED", message: PREVIEW_LINK_EXPIRED_MESSAGE });
+    }
+    throw error;
+  }
+  return { url, viaPreviewLink: true, secrets: previewLinkSecrets(saved.link) };
+}
+
+// A preview link that led PageSpeed to the password page has expired.
+async function markLinkIfExpired(db, audit, error, viaPreviewLink) {
+  if (viaPreviewLink && error instanceof AuditError && error.code === ERROR_CODES.PASSWORD_PAGE) {
+    await recordPreviewLinkCheck(db, { shopId: audit.shopId }, { status: "EXPIRED", message: PREVIEW_LINK_EXPIRED_MESSAGE });
+  }
+}
+
+// The audit's report with one storefront check for all its runs.
+function withStorefrontCheck(report, runs) {
+  const combined = combineStorefrontChecks(runs.map((run) => run.storefrontCheck));
+  return combined ? { ...report, storefrontCheck: combined } : report;
 }
 
 /**
@@ -195,11 +433,16 @@ async function runPageSpeedOnce({ db, auditId, url, strategy, apiKey, steps }) {
  *   (failed as stale meanwhile), so the result was not saved.
  * @throws Any failure, for the caller to classify.
  */
-async function executeAudit({ db, auditId, requestedUrl, strategy, apiKey, steps, keepRequestedUrl = false }) {
-  const reachedUrl = await steps.checkPageIsReachable(requestedUrl);
-  const url = keepRequestedUrl ? requestedUrl : reachedUrl;
-  const report = await runPageSpeedOnce({ db, auditId, url, strategy, apiKey, steps });
-  return completeAudit(db, auditId, report);
+async function executeAudit({ db, audit, strategy, apiKey, steps, keepRequestedUrl = false }) {
+  const { url, viaPreviewLink, secrets } = await resolvePageSpeedUrl({ db, audit, steps, keepRequestedUrl });
+  let report;
+  try {
+    report = await runPageSpeedOnce({ db, auditId: audit.id, url, strategy, apiKey, steps, viaPreviewLink, secrets });
+  } catch (error) {
+    await markLinkIfExpired(db, audit, error, viaPreviewLink);
+    throw error;
+  }
+  return completeAudit(db, audit.id, withStorefrontCheck(report, [report]));
 }
 
 /**
@@ -224,16 +467,30 @@ async function executeRuns({ db, audit, apiKey, steps, keepRequestedUrl, fieldDa
   const strategy = audit.device.toLowerCase();
 
   if (runs.length < planned) {
-    const reachedUrl = await steps.checkPageIsReachable(audit.requestedUrl);
-    const url = keepRequestedUrl ? audit.requestedUrl : reachedUrl;
+    const { url, viaPreviewLink, secrets } = await resolvePageSpeedUrl({ db, audit, steps, keepRequestedUrl });
     while (runs.length < planned) {
-      const report = await runPageSpeedOnce({ db, auditId: audit.id, url, strategy, apiKey, steps });
+      let report;
+      try {
+        report = await runPageSpeedOnce({
+          db, auditId: audit.id, url, strategy, apiKey, steps, viaPreviewLink, secrets, run: runs.length + 1,
+        });
+      } catch (error) {
+        await markLinkIfExpired(db, audit, error, viaPreviewLink);
+        throw error;
+      }
+      assertIndependentRun(report, runs);
       runs.push(report);
+      // IDs, times and status only: never the URL, which can hold a token.
+      const request = report.psiRequest;
+      console.log(
+        `Audit ${audit.id} run ${request.run}/${planned}: request=${request.requestId} status=${request.httpStatus ?? "n/a"} ` +
+          `durationMs=${request.durationMs} fetchTime=${request.fetchTime ?? "n/a"}`,
+      );
       if (!(await saveRunProgress(db, audit.id, runs))) return false;
     }
   }
 
-  const report = planned === 1 ? runs[0] : buildMedianReport(runs);
+  const report = withStorefrontCheck(planned === 1 ? runs[0] : buildMedianReport(runs), runs);
   const crux = await collectFieldData({ db, audit, fieldData });
   return completeAudit(db, audit.id, crux ? { ...report, crux } : report);
 }
@@ -319,11 +576,11 @@ export async function runAudit({
   try {
     await executeAudit({
       db,
-      auditId: audit.id,
-      requestedUrl: safeUrl,
+      // The URL just checked, as saved on the audit.
+      audit: { ...audit, requestedUrl: safeUrl },
       strategy: device,
       apiKey,
-      steps,
+      steps: withDefaults(steps),
       keepRequestedUrl: target?.keepRequestedUrl,
     });
   } catch (error) {
@@ -347,7 +604,6 @@ export async function runAudit({
  *   reads the key itself, so it never passes through Redis), plus:
  * @param {Function} [options.enqueue] enqueueJob; tests pass their own.
  * @param {number} [options.runCount] PageSpeed runs (T-16), 3 by default.
- * @param {string | null} [options.scheduleId] Set by the scheduler (T-30).
  * @returns {Promise<{ auditId: string, status: "QUEUED" | "FAILED",
  *   errorMessage?: string } | { error: string }>}
  * @throws Unexpected (database) errors before the audit is recorded.
@@ -361,10 +617,9 @@ export async function startAudit({
   target = null,
   enqueue = enqueueJob,
   runCount = MEDIAN_RUNS,
-  scheduleId = null,
 }) {
   const prepared = await prepareAudit({
-    db, shopDomain, url, device, steps, target, status: "QUEUED", runCount, scheduleId,
+    db, shopDomain, url, device, steps, target, status: "QUEUED", runCount,
   });
   if (prepared.error) return prepared;
   const { audit } = prepared;
@@ -420,7 +675,7 @@ export async function processAuditJob({ db, data, attempt, maxAttempts, apiKey, 
       db,
       audit,
       apiKey,
-      steps,
+      steps: withDefaults(steps),
       keepRequestedUrl: Boolean(data.keepRequestedUrl),
       fieldData,
     });

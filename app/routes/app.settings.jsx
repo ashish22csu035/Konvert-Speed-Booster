@@ -16,6 +16,9 @@
  *   - "sync": sends the current settings again (the Retry button).
  *   - "savePassword", "testPassword", "removePassword": the storefront
  *     password (encrypted at rest; never returned to the browser).
+ *   - "savePreviewLink", "testPreviewLink", "removePreviewLink": the theme
+ *     preview link PageSpeed audits of a password-protected store use
+ *     (encrypted at rest like the password; never returned to the browser).
  * - Page: the app embed status is read in the browser from App Bridge
  *   (`shopify.app.extensions()`, settings/use-embed-status.js); status
  *   wording comes from settings/status.js. Shopify lists only the app's
@@ -39,8 +42,11 @@ import {
 import { syncStorefrontConfig } from "../services/storefront-config.server";
 import {
   getStorefrontAccess,
+  removePreviewLink,
   removeStorefrontPassword,
+  savePreviewLink,
   saveStorefrontPassword,
+  testPreviewLink,
   testStorefrontAccess,
 } from "../services/storefront-access.server";
 import { loadStoreContext } from "../services/audit-target.server";
@@ -56,7 +62,6 @@ import {
   PROTECTED_RESOURCES,
 } from "../settings/exclusions";
 import { formatDateTime } from "../audits/format";
-import { RUM_SAMPLE_RATES } from "../settings/rum";
 import { SECTIONS } from "../navigation/sections";
 
 // Only these fields are sent to the browser.
@@ -65,8 +70,6 @@ function toPageData(settings) {
     optimizationEnabled: settings.optimizationEnabled,
     lazyEmbedsEnabled: settings.lazyEmbedsEnabled,
     prefetchEnabled: settings.prefetchEnabled,
-    rumEnabled: settings.rumEnabled,
-    rumSampleRate: settings.rumSampleRate,
     excludedScripts: settings.excludedScripts,
     configVersion: settings.configVersion,
     syncedVersion: settings.syncedVersion,
@@ -128,6 +131,27 @@ async function handlePassword(intent, form, shopDomain) {
   return { ok: true, message: removed ? "The saved password was removed." : "No password was saved." };
 }
 
+async function handlePreviewLink(intent, form, { admin, session }) {
+  if (intent === "savePreviewLink") {
+    // The link must be on this store: its myshopify.com or primary domain.
+    const store = await loadStoreContext(admin, session);
+    const hosts = [...new Set([session.shop, new URL(store.storeUrl).hostname])];
+    const result = await savePreviewLink(db, session.shop, form.get("previewLink"), { hosts });
+    return result.error
+      ? { ok: false, previewLinkError: result.error }
+      : { ok: true, message: "Preview link saved. Test it to check that it opens your storefront." };
+  }
+  if (intent === "testPreviewLink") {
+    const result = await testPreviewLink(db, session.shop);
+    if (result.error) return { ok: false, previewLinkError: result.error };
+    return result.status === "OK"
+      ? { ok: true, message: result.message }
+      : { ok: false, previewLinkError: result.message };
+  }
+  const { removed } = await removePreviewLink(db, session.shop);
+  return { ok: true, message: removed ? "The saved preview link was removed." : "No preview link was saved." };
+}
+
 export const action = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const form = await request.formData();
@@ -135,6 +159,9 @@ export const action = async ({ request }) => {
 
   if (["savePassword", "testPassword", "removePassword"].includes(intent)) {
     return handlePassword(intent, form, session.shop);
+  }
+  if (["savePreviewLink", "testPreviewLink", "removePreviewLink"].includes(intent)) {
+    return handlePreviewLink(intent, form, { admin, session });
   }
 
   if (intent === "sync") {
@@ -154,8 +181,6 @@ export const action = async ({ request }) => {
     excludedScripts: form.get("excludedScripts"),
     lazyEmbedsEnabled: form.get("lazyEmbedsEnabled"),
     prefetchEnabled: form.get("prefetchEnabled"),
-    rumEnabled: form.get("rumEnabled"),
-    rumSampleRate: form.get("rumSampleRate"),
   });
   if (validation.errors) {
     return data({ ok: false, errors: validation.errors }, { status: 400 });
@@ -299,13 +324,114 @@ function StorefrontAccess({ access, passwordEnabled, fetcher, result }) {
               ? "Your storefront is not password-protected, so no password is needed. "
               : ""}
           A saved password lets the Resources scanner log in to your storefront
-          the way a visitor does. Google PageSpeed audits cannot use it: to
-          audit a protected store, turn the password off while you run them.{" "}
+          the way a visitor does. Google PageSpeed audits cannot use it; they
+          use the preview link below instead.{" "}
           <s-link href={PASSWORD_SETTINGS_URL} target="_top">
             Open password settings
           </s-link>
         </s-text>
         {body}
+      </s-stack>
+    </s-section>
+  );
+}
+
+const PREVIEW_BADGES = {
+  OK: { tone: "success", label: "Opens your storefront" },
+  EXPIRED: { tone: "critical", label: "Expired" },
+  FAILED: { tone: "warning", label: "Could not check" },
+  UNTESTED: { tone: "neutral", label: "Not tested" },
+};
+
+// The theme preview link PageSpeed audits use while the store is protected.
+function PreviewLinkAccess({ access, passwordEnabled, fetcher, result }) {
+  const linkRef = useRef(null);
+  const busy = fetcher.state !== "idle";
+  const pendingIntent = busy ? fetcher.formData?.get("intent") : null;
+  const preview = access.previewLink;
+
+  // Emptied after a successful save: the link is never shown again.
+  useEffect(() => {
+    if (!busy && result?.ok && linkRef.current) linkRef.current.value = "";
+  }, [busy, result]);
+
+  const submit = (intent, extra = {}) => fetcher.submit({ intent, ...extra }, { method: "post" });
+  const badge = preview.saved ? PREVIEW_BADGES[preview.status] ?? PREVIEW_BADGES.UNTESTED : null;
+
+  return (
+    <s-section heading="Preview link for PageSpeed audits">
+      <s-stack gap="base">
+        <s-text color="subdued">
+          {passwordEnabled === false
+            ? "Your storefront is not password-protected, so audits do not need a preview link. "
+            : ""}
+          Google PageSpeed cannot enter your storefront password. To audit a
+          password-protected store, open your theme&apos;s Preview from Online
+          Store &gt; Themes in your Shopify admin, copy the full address of the
+          preview tab as soon as it opens (it contains <s-text type="strong">_bt=</s-text>)
+          and save it here. Shopify does not say how long these links last, so
+          the link is checked before every audit; when it expires, save a new
+          one. Anyone with the link can view your storefront, so it is stored
+          encrypted and never shown again.
+        </s-text>
+        {!access.available ? (
+          <s-banner tone="info" heading="Not available on this server">
+            Saving a preview link needs an encryption key, and none is
+            configured. The app administrator can add
+            STOREFRONT_CREDENTIALS_KEY to the app&apos;s environment and
+            restart the app.
+          </s-banner>
+        ) : (
+          <>
+            <s-stack direction="inline" gap="small-200" alignItems="center">
+              <s-text type="strong">Saved preview link</s-text>
+              {badge ? <s-badge tone={badge.tone}>{badge.label}</s-badge> : <s-badge tone="neutral">None</s-badge>}
+            </s-stack>
+            {preview.saved && (
+              <s-text color="subdued">
+                {preview.message ?? "Saved but not tested yet."}
+                {preview.checkedAt ? ` Checked ${formatDateTime(preview.checkedAt)}.` : ""}
+                {preview.savedAt ? ` Saved ${formatDateTime(preview.savedAt)}.` : ""}
+              </s-text>
+            )}
+            <s-password-field
+              ref={linkRef}
+              label={preview.saved ? "Replace the saved preview link" : "Theme preview link"}
+              details="The address of your theme's Preview tab, on your own store's domain. Shared links (shopifypreview.com) cannot be used."
+              autocomplete="off"
+              {...(result?.previewLinkError ? { error: result.previewLinkError } : {})}
+            ></s-password-field>
+            <s-stack direction="inline" gap="base">
+              <s-button
+                onClick={() => submit("savePreviewLink", { previewLink: linkRef.current?.value ?? "" })}
+                {...(pendingIntent === "savePreviewLink" ? { loading: true } : {})}
+                {...(busy ? { disabled: true } : {})}
+              >
+                {preview.saved ? "Update preview link" : "Save preview link"}
+              </s-button>
+              {preview.saved && (
+                <>
+                  <s-button
+                    onClick={() => submit("testPreviewLink")}
+                    {...(pendingIntent === "testPreviewLink" ? { loading: true } : {})}
+                    {...(busy ? { disabled: true } : {})}
+                  >
+                    Test preview link
+                  </s-button>
+                  <s-button
+                    tone="critical"
+                    variant="tertiary"
+                    onClick={() => submit("removePreviewLink")}
+                    {...(pendingIntent === "removePreviewLink" ? { loading: true } : {})}
+                    {...(busy ? { disabled: true } : {})}
+                  >
+                    Remove preview link
+                  </s-button>
+                </>
+              )}
+            </s-stack>
+          </>
+        )}
       </s-stack>
     </s-section>
   );
@@ -321,8 +447,6 @@ export default function SettingsPage() {
   const enabledRef = useRef(null);
   const lazyEmbedsRef = useRef(null);
   const prefetchRef = useRef(null);
-  const rumRef = useRef(null);
-  const rumRateRef = useRef(null);
   const newExclusionRef = useRef(null);
   const [exclusions, setExclusions] = useState(settings.excludedScripts);
   const [exclusionInputError, setExclusionInputError] = useState(null);
@@ -347,8 +471,6 @@ export default function SettingsPage() {
         optimizationEnabled: String(enabledRef.current?.checked === true),
         lazyEmbedsEnabled: String(lazyEmbedsRef.current?.checked === true),
         prefetchEnabled: String(prefetchRef.current?.checked === true),
-        rumEnabled: String(rumRef.current?.checked === true),
-        rumSampleRate: rumRateRef.current?.value || String(settings.rumSampleRate),
         excludedScripts: exclusions.join("\n"),
       },
       { method: "post" },
@@ -474,20 +596,7 @@ export default function SettingsPage() {
             enabled. They do not guarantee a faster store: compare audits before
             and after.
           </s-text>
-          <s-divider></s-divider>
-          <FeatureControl
-            inputRef={rumRef}
-            label="Real-user monitoring"
-            details="Measure Core Web Vitals (LCP, INP, CLS, FCP, TTFB) in your visitors' browsers and show them on the Monitoring page. Only the page type (such as product), the device class and the measured values are sent: no addresses, no visitor identifiers, no form, cart or checkout data. Works only while optimizations are enabled."
-            on={settings.rumEnabled}
-            saved={settings.rumEnabled}
-          />
-          <s-select ref={rumRateRef} label="Share of page views measured" value={String(settings.rumSampleRate)} details="A sample keeps the extra script off most page views; 10% is enough for most stores.">
-            {RUM_SAMPLE_RATES.map((rate) => (
-              <s-option key={rate} value={String(rate)}>{`${rate}%`}</s-option>
-            ))}
-          </s-select>
-          {["optimizationEnabled", "lazyEmbedsEnabled", "prefetchEnabled", "rumEnabled", "rumSampleRate"].map(
+          {["optimizationEnabled", "lazyEmbedsEnabled", "prefetchEnabled"].map(
             (field) =>
               result?.errors?.[field] && (
                 <s-text key={field} tone="critical">
@@ -568,6 +677,7 @@ export default function SettingsPage() {
       </s-section>
 
       <StorefrontAccess access={access} passwordEnabled={passwordEnabled} fetcher={fetcher} result={result} />
+      <PreviewLinkAccess access={access} passwordEnabled={passwordEnabled} fetcher={fetcher} result={result} />
     </s-page>
   );
 }

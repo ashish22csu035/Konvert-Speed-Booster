@@ -100,7 +100,7 @@ export function combineRuns(reports) {
  *   the caller passes them only when every planned run has finished.
  * @returns {object} parsePageSpeedResponse's shape plus
  *   `aggregation: { method: "median", runCount, representativeRun }` and
- *   `runs: { run, scores, metrics, finalUrl }[]`.
+ *   `runs: { run, scores, metrics, finalUrl, request }[]`.
  */
 export function buildMedianReport(reports) {
   const combined = combineRuns(reports);
@@ -120,6 +120,9 @@ export function buildMedianReport(reports) {
       scores: report.scores ?? {},
       metrics: report.metrics ?? {},
       finalUrl: report.finalUrl ?? null,
+      // How this run's PageSpeed request went (run-audit.server.js); null
+      // on audits saved before it was recorded.
+      request: report.psiRequest ?? null,
     })),
   };
 }
@@ -139,4 +142,14 @@ export function describeAggregation(audit) {
     isMedian,
     label: isMedian ? `Median of ${runCount} runs` : "Single run",
   };
+}
+
+/**
+ * For the Individual runs table (components/audits/AuditRuns.jsx): true when runs saved before each request was recorded are exact copies of
+ * each other: PageSpeed's cache served one run several times.
+ */
+export function looksLikeOneRunRepeated(runs) {
+  if (runs.length < 2 || runs.some((run) => run.request)) return false;
+  const first = JSON.stringify([runs[0].scores, runs[0].metrics]);
+  return runs.every((run) => JSON.stringify([run.scores, run.metrics]) === first);
 }

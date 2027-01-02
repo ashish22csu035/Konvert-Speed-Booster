@@ -18,7 +18,8 @@ export const CONFIG_SCHEMA = 3;
 /**
  * Formats the runtime still accepts. Schema 1 (Phase 2) has no feature flags,
  * so it runs in observe-only mode with every optimization off. Schema 3
- * (T-29) adds `rum: { enabled, sampleRate }`.
+ * once carried a `rum` field; a saved config that still has it is accepted
+ * and the field is ignored.
  */
 export const SUPPORTED_CONFIG_SCHEMAS = [1, 2, 3];
 
@@ -35,9 +36,7 @@ function isStringArray(value) {
  * @param {unknown} raw Parsed JSON.
  * @returns {{ schema: number, enabled: boolean, version: number,
  *   excludedScripts: string[], features: Record<string, boolean>,
- *   rum: unknown, prefetchUntil: unknown } | null} null for anything unexpected. `rum` is passed on
- *   as received (schema 3 only) and validated where it is used
- *   (rum-loader.js, observer bundle), which keeps the core small.
+ *   prefetchUntil: unknown } | null} null for anything unexpected.
  */
 export function validateConfig(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -64,7 +63,6 @@ export function validateConfig(raw) {
     version: raw.version,
     excludedScripts: raw.excludedScripts.slice(0, 50),
     features,
-    rum: raw.schema >= 3 ? raw.rum : undefined,
     // Until when Konvert's prefetch rules are allowed (prefetch.js); checked
     // where it is used.
     prefetchUntil: raw.prefetchUntil,

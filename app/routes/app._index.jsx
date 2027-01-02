@@ -9,10 +9,9 @@
  *   latest completed report and the previous comparable one
  *   (audit-store.server.js), the live theme from the Admin API
  *   (audit-target.server.js), the latest resource scan
- *   (resource-inventory.server.js), Fix Center actions, schedules, alerts
- *   and real-user samples. All scoped to the session's shop. Optional parts
- *   load independently: one that fails shows "could not be loaded" instead
- *   of breaking the page.
+ *   (resource-inventory.server.js) and Fix Center actions. All scoped to
+ *   the session's shop. Optional parts load independently: one that fails
+ *   shows "could not be loaded" instead of breaking the page.
  * - Page: the app embed status is read in the browser from App Bridge, with
  *   the same hook as Settings (settings/use-embed-status.js). The banner,
  *   setup progress and alerts are decided in dashboard/overview.js.
@@ -32,21 +31,18 @@ import {
 } from "../services/audit-store.server";
 import { loadStoreContext } from "../services/audit-target.server";
 import { latestScanSummary, listScanFindings } from "../services/resource-inventory.server";
-import { listAlerts, listSchedules } from "../services/schedules.server";
-import { getRumSummary } from "../services/rum.server";
 import { listFixActions } from "../fixes/fix-actions.server";
 import { buildFixList } from "../fixes/rules";
 import { STATUS_BADGES as FIX_BADGES } from "../fixes/fix-types";
 import { compareAudits } from "../audits/before-after";
 import { describeAggregation } from "../audits/median";
 import { describeProgress, isActiveStatus } from "../audits/progress";
-import { describeSchedule } from "../schedules/schedule-time";
-import { MIN_RUM_SAMPLES } from "../rum/payload";
 import { CATEGORY_BADGES, FIELD_METRICS, formatFieldValue } from "../audits/field";
 import { themeEditorUrl } from "../settings/status";
 import { useEmbedStatus } from "../settings/use-embed-status";
 import {
   buildAlerts,
+  countUnconfirmedAudits,
   describeOptimizationBanner,
   scoreRange,
   setupTasks,
@@ -62,6 +58,7 @@ import {
 } from "../audits/format";
 import { buildIssues } from "../audits/issues";
 import { pageTypeLabel, themeLabel } from "../audits/targets";
+import { UNRELIABLE_EXPLANATION } from "../audits/storefront-check";
 import { ScoreGauge } from "../components/audits/ScoreGauge";
 import { SECTIONS } from "../navigation/sections";
 
@@ -93,17 +90,14 @@ export const loader = async ({ request }) => {
   const settings = await getShopSettings(db, shopDomain);
   const [audits, latest, store, scan] = await Promise.all([
     listAudits(db, shopDomain),
-    findLatestCompletedAudit(db, shopDomain),
+    findLatestCompletedAudit(db, shopDomain, { reliableOnly: true }),
     loadStoreContext(admin, session),
     latestScanSummary(db, shopDomain),
   ]);
-  const [previous, findings, fixActions, schedules, alerts, rum] = await Promise.all([
+  const [previous, findings, fixActions] = await Promise.all([
     optional("previous audit", latest ? findPreviousComparableAudit(db, shopDomain, latest) : Promise.resolve(null)),
     optional("scan findings", listScanFindings(db, shopDomain)),
     optional("fix actions", listFixActions(db, shopDomain)),
-    optional("schedules", listSchedules(db, shopDomain)),
-    optional("alerts", listAlerts(db, shopDomain, { take: 3 })),
-    optional("real-user data", settings.rumEnabled ? getRumSummary(db, shopDomain, { device: "mobile" }) : Promise.resolve(null)),
   ]);
   const comparison = latest && previous.value ? compareAudits(previous.value, latest) : null;
   const fixList = findings.value ? buildFixList({ audit: latest, scan: findings.value.scan, scanResources: findings.value.resources }) : null;
@@ -136,15 +130,6 @@ export const loader = async ({ request }) => {
       issueCount: fixList?.length ?? null,
       actions: (fixActions.value ?? []).slice(0, 5).map(({ id, title, status, fixType }) => ({ id, title, status, fixType })),
     },
-    monitoring: {
-      rumEnabled: settings.rumEnabled,
-      failed: Boolean(rum.failed),
-      sampleCount: rum.value?.sampleCount ?? null,
-      metrics: rum.value?.metrics ?? null,
-      window: rum.value?.window ?? null,
-    },
-    schedules: { failed: Boolean(schedules.failed), items: schedules.value ?? [] },
-    regressionAlerts: { failed: Boolean(alerts.failed), items: alerts.value ?? [] },
     // eslint-disable-next-line no-undef
     editorUrl: themeEditorUrl(session.shop, process.env.SHOPIFY_API_KEY || ""),
   };
@@ -222,15 +207,22 @@ function SetupProgress({ setup }) {
 const STALE_AUDIT_DAYS = 14;
 const ageInDays = (date) => Math.floor((Date.now() - new Date(date).getTime()) / 86_400_000);
 
-function LabScores({ latest, range }) {
+function LabScores({ latest, range, unconfirmedAudits }) {
   if (!latest) {
     return (
       <s-section heading="Lighthouse scores">
         <s-stack gap="base">
-          <s-paragraph>
-            No completed audit yet. Run an audit to see your Performance,
-            Accessibility, Best Practices and SEO scores.
-          </s-paragraph>
+          {unconfirmedAudits > 0 ? (
+            <s-paragraph>
+              No confirmed audit yet. {UNRELIABLE_EXPLANATION} Your audits
+              are listed on the Audits page.
+            </s-paragraph>
+          ) : (
+            <s-paragraph>
+              No completed audit yet. Run an audit to see your Performance,
+              Accessibility, Best Practices and SEO scores.
+            </s-paragraph>
+          )}
           <s-stack direction="inline">
             <s-button href="/app/audits">Run your first audit</s-button>
           </s-stack>
@@ -549,56 +541,9 @@ function FixCenterSummary({ fixes }) {
   );
 }
 
-function MonitoringSummary({ monitoring, schedules }) {
-  const enabled = schedules.items.filter((item) => item.enabled);
-  const next = enabled.map((item) => new Date(item.nextRunAt)).sort((a, b) => a - b)[0];
-  let rumText;
-  if (!monitoring.rumEnabled) rumText = "Real-user monitoring is off (Settings).";
-  else if (monitoring.failed) rumText = "Real-user data could not be loaded.";
-  else if (!monitoring.sampleCount) rumText = "Real-user monitoring is on; no measurements in the last 7 days yet.";
-  else {
-    const lcp = monitoring.metrics.find((row) => row.metric === "LCP");
-    const metric = FIELD_METRICS.find((item) => item.rum === "LCP");
-    let lcpText = "";
-    if (lcp?.sufficient) lcpText = `; LCP p75 ${formatFieldValue(metric, lcp.p75)}`;
-    else if (lcp?.count) lcpText = `; not enough LCP samples yet to rate (${lcp.count} of ${MIN_RUM_SAMPLES})`;
-    rumText = `${monitoring.sampleCount} real-user measurements (mobile) in the last ${monitoring.window.days} days${lcpText}.`;
-  }
-  return (
-    <s-section heading="Monitoring">
-      <s-stack gap="small-200">
-        <s-text>{rumText}</s-text>
-        <s-text>
-          {schedules.failed
-            ? "Scheduled audits could not be loaded."
-            : enabled.length === 0
-              ? "No scheduled audits."
-              : `${enabled.length} scheduled audit${enabled.length === 1 ? "" : "s"} (${describeSchedule(enabled[0])}${enabled.length > 1 ? ", …" : ""}). Next run ${formatDateTime(next)}.`}
-        </s-text>
-        <s-link href="/app/monitoring">Open Monitoring</s-link>
-      </s-stack>
-    </s-section>
-  );
-}
-
-function LatestAlert({ alerts, regressionAlerts }) {
+function LatestAlert({ alerts }) {
   return (
     <s-section heading="Latest alert">
-      {regressionAlerts.items.length > 0 && (
-        <s-stack gap="base">
-          {regressionAlerts.items.map((alert) => (
-            <s-stack key={alert.id} gap="small-200">
-              <s-stack direction="inline" gap="small-200" alignItems="center">
-                <s-badge tone="warning">Regression</s-badge>
-                <s-text type="strong">{pageTypeLabel(alert.audit.pageType)} ({DEVICE_LABELS[alert.audit.device]})</s-text>
-              </s-stack>
-              <s-text>{alert.message}</s-text>
-              <s-link href="/app/monitoring">View in Monitoring</s-link>
-            </s-stack>
-          ))}
-        </s-stack>
-      )}
-      {regressionAlerts.failed && <s-text color="subdued">Regression alerts could not be loaded.</s-text>}
       {alerts.length > 0 ? (
         <s-stack gap="base">
           {alerts.map((alert) => (
@@ -613,26 +558,25 @@ function LatestAlert({ alerts, regressionAlerts }) {
           ))}
         </s-stack>
       ) : (
-        regressionAlerts.items.length === 0 && (
-          <s-paragraph color="subdued">
-            No alerts. Alerts come from your audits, settings and scheduled
-            audits (set them up in Monitoring).
-          </s-paragraph>
-        )
+        <s-paragraph color="subdued">
+          No alerts. Alerts come from your audits and settings.
+        </s-paragraph>
       )}
     </s-section>
   );
 }
 
 export default function DashboardPage() {
-  const { shop, liveTheme, settings, audits, latest, scan, editorUrl, comparison, previousFailed, fixes, monitoring, schedules, regressionAlerts } =
+  const { shop, liveTheme, settings, audits, latest, scan, editorUrl, comparison, previousFailed, fixes } =
     useLoaderData();
   const embedResult = useEmbedStatus();
   const embed = embedResult?.status ?? null;
 
   const banner = describeOptimizationBanner({ embed, settings, editorUrl });
+  const unconfirmedAudits = countUnconfirmedAudits(audits);
   const setup = setupTasks({
     hasCompletedAudit: Boolean(latest),
+    unconfirmedAudits,
     embed,
     settings,
     editorUrl,
@@ -653,7 +597,9 @@ export default function DashboardPage() {
           {liveTheme ? ` · Live theme: ${liveTheme}` : ""}
           {latest
             ? ` · Last audit: ${formatDateTime(latest.createdAt)} (${DEVICE_LABELS[latest.device]})`
-            : " · No audit yet"}
+            : unconfirmedAudits > 0
+              ? " · No confirmed audit yet"
+              : " · No audit yet"}
         </s-text>
       </s-box>
 
@@ -662,13 +608,12 @@ export default function DashboardPage() {
 
       {setup.doneCount < setup.total && <SetupProgress setup={setup} />}
 
-      <LabScores latest={latest} range={range} />
+      <LabScores latest={latest} range={range} unconfirmedAudits={unconfirmedAudits} />
       <FieldVitals latest={latest} />
       <RecentHistory audits={audits} comparison={comparison} previousFailed={previousFailed} />
       <TopFixes latest={latest} scan={scan} />
       <FixCenterSummary fixes={fixes} />
-      <MonitoringSummary monitoring={monitoring} schedules={schedules} />
-      <LatestAlert alerts={alerts} regressionAlerts={regressionAlerts} />
+      <LatestAlert alerts={alerts} />
     </s-page>
   );
 }

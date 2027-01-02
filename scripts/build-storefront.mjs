@@ -14,16 +14,10 @@
  *    dependency) wraps the result in an IIFE, drops unused code, minifies it
  *    and lowers it to ES2020 (Safari 14+, every current browser).
  *
- * The RUM bundle (konvert-rum.js, T-29) is different: it includes Google's
- * web-vitals package, so it is bundled by esbuild itself (the esbuild that
- * Vite depends on) from storefront/src/rum.js and its imports.
- *
  * Run: npm run build:storefront   (tests/storefront-build.test.js fails if
  * the assets are out of date.)
  */
 import fs from "node:fs";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { transformWithEsbuild } from "vite";
 
 const SOURCE_DIR = new URL("../storefront/src/", import.meta.url);
@@ -43,47 +37,11 @@ export const BUNDLES = {
     banner: "Konvert Speed Booster storefront runtime (core)",
   },
   "konvert-speed-booster-observer.js": {
-    modules: ["urls.js", "video-hosts.js", "exclusions.js", "vendors.js", "resources.js", "classify.js", "rules.js", "scanner.js", "rum-loader.js", "observer.js"],
+    modules: ["urls.js", "video-hosts.js", "exclusions.js", "vendors.js", "resources.js", "classify.js", "rules.js", "scanner.js", "observer.js"],
     start: "registerObserver",
     banner: "Konvert Speed Booster storefront observer",
   },
-  // Loaded by rum-loader.js only for sampled page views when real-user
-  // monitoring is on. Bundled with web-vitals (see buildRumBundle).
-  "konvert-rum.js": {
-    entry: "rum.js",
-    start: "startRum",
-    banner: "Konvert Speed Booster real-user monitoring (includes web-vitals, Apache-2.0, Google LLC)",
-  },
 };
-
-// esbuild is a dependency of Vite; resolved from Vite's own location.
-function loadEsbuild() {
-  const requireFromHere = createRequire(import.meta.url);
-  const vitePackage = requireFromHere.resolve("vite/package.json");
-  return createRequire(vitePackage)("esbuild");
-}
-
-async function buildRumBundle(name) {
-  const bundle = BUNDLES[name];
-  const entry = fileURLToPath(new URL(bundle.entry, SOURCE_DIR));
-  const esbuild = loadEsbuild();
-  const result = await esbuild.build({
-    stdin: {
-      contents: `import { ${bundle.start} } from ${JSON.stringify(entry.replace(/\\/g, "/"))};\n${bundle.start}(typeof window !== "undefined" ? window : undefined);\n`,
-      resolveDir: fileURLToPath(SOURCE_DIR),
-      loader: "js",
-    },
-    bundle: true,
-    write: false,
-    format: "iife",
-    minify: true,
-    treeShaking: true,
-    target: "es2020",
-    legalComments: "none",
-    logLevel: "silent",
-  });
-  return `/*! ${bundle.banner}. Generated from storefront/src by scripts/build-storefront.mjs: do not edit. */\n${result.outputFiles[0].text}`;
-}
 
 const IMPORT = /^import\s*\{[^}]*\}\s*from\s*"\.\/[\w-]+\.js";\s*$/gm;
 const TOP_LEVEL_NAME = /^(?:export\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm;
@@ -97,7 +55,6 @@ const TOP_LEVEL_NAME = /^(?:export\s+)?(?:async\s+)?(?:function\*?|const|let|var
  */
 export async function buildBundle(name) {
   const bundle = BUNDLES[name];
-  if (bundle.entry) return buildRumBundle(name);
   const seen = new Map();
   const parts = bundle.modules.map((file) => {
     const source = fs.readFileSync(new URL(file, SOURCE_DIR), "utf8");

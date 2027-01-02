@@ -5,7 +5,7 @@ import test, { after, before, describe } from "node:test";
 import assert from "node:assert/strict";
 import { createTestDatabase, skipReason } from "./helpers/test-db.js";
 import { findOrCreateShop } from "../app/services/audit-store.server.js";
-import { CRUX_CACHE_MS, getFieldData } from "../app/services/crux.server.js";
+import { CRUX_CACHE_MS, CRUX_RETENTION_DAYS, cleanupCruxSnapshots, getFieldData } from "../app/services/crux.server.js";
 import { cruxBody } from "./crux.test.js";
 
 const ok = (body) => ({ status: 200, ok: true, json: async () => body });
@@ -72,5 +72,15 @@ describe("CrUX cache", { skip: skipReason }, () => {
     const forB = await getFieldData({ db, shopId: b.id, url: "https://d.example/", device: "MOBILE", apiKey: "k", fetchImpl });
     assert.equal(forB.cached, false);
     assert.equal(calls.count, 2);
+  });
+
+  test("the cleanup deletes entries past retention and keeps newer ones", async () => {
+    const shop = await findOrCreateShop(db, testDb.newShopDomain());
+    const now = new Date();
+    const entry = (cacheKey, days) => ({ shopId: shop.id, cacheKey, url: "https://e.example/", formFactor: "PHONE", status: "UNAVAILABLE", fetchedAt: new Date(now.getTime() - days * 86400000) });
+    await db.cruxSnapshot.createMany({ data: [entry("old", CRUX_RETENTION_DAYS + 1), entry("new", CRUX_RETENTION_DAYS - 1)] });
+    assert.ok((await cleanupCruxSnapshots(db, now)).crux >= 1);
+    const left = await db.cruxSnapshot.findMany({ where: { shopId: shop.id }, select: { cacheKey: true } });
+    assert.deepEqual(left, [{ cacheKey: "new" }]);
   });
 });

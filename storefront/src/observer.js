@@ -9,14 +9,11 @@
  * It registers one frozen global, window.KonvertSpeedBoosterObserver, whose
  * observe() scans the page (scanner.js), classifies every resource
  * (classify.js) and decides what could be done (rules.js). Read-only: it
- * changes nothing on the page and sends nothing anywhere. Real-user
- * monitoring, when its setting is on, is a separate bundle that this one
- * loads for sampled page views (rum-loader.js).
+ * changes nothing on the page and sends nothing anywhere.
  */
 import { classifyResource } from "./classify.js";
 import { evaluateResource } from "./rules.js";
 import { scanDocument } from "./scanner.js";
-import { startRumLoader } from "./rum-loader.js";
 
 export const OBSERVER_VERSION = "0.3.0";
 /** Format of getReport(), checked by app/services/resource-inventory.server.js. */
@@ -27,16 +24,12 @@ export const REPORT_FORMAT_VERSION = 1;
  * Scans and classifies the page.
  *
  * @param {Window} win
- * Also starts real-user monitoring when the config's `rum` allows it
- * (rum-loader.js; never throws).
- *
  * @param {{ storeHosts: string[], exclusions: string[],
- *   features: Record<string, boolean>, timingEntries: object[], rum?: unknown }} context
+ *   features: Record<string, boolean>, timingEntries: object[] }} context
  * @returns {{ page: object, summary: object, scanMs: number | null,
  *   resources: object[] }} Each resource has `classification` and `decision`.
  */
 export function observePage(win, context) {
-  startRumLoader(win, context.rum);
   const scan = scanDocument(win, context.timingEntries || []);
   scan.resources.forEach((resource) => {
     resource.classification = classifyResource(resource, context);

@@ -19,10 +19,6 @@
  * 5. Observe-only mode (always, while enabled): after load, when idle, loads
  *    the observer bundle (observer.js) and scans the page once. The result
  *    stays in the browser; nothing is sent anywhere.
- * 6. Real-user monitoring (T-29), only when its setting is on: the observer
- *    bundle loads konvert-rum.js for a sample of page views (rum-loader.js),
- *    which reports Core Web Vitals to the store's App Proxy (no URL, no
- *    visitor data).
  *
  * Scripts are never deferred, blocked, removed or reordered: the T-19 spike
  * showed this cannot be done reliably from an app embed.
@@ -202,7 +198,6 @@ export function startRuntime(win) {
               exclusions: config.excludedScripts,
               features: config.features,
               timingEntries: timing ? timing.entries() : [],
-              rum: config.rum,
             });
             live.reason = "observed";
           } catch (error) {

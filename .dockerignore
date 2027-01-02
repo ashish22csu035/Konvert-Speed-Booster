@@ -1,12 +1,28 @@
 .cache
 build
 node_modules
+.react-router
 
 # Secrets and local state must never be copied into an image.
 .env
 .env.*
 **/.env
 **/.env.*
-!.env.example
 .git
 .shopify
+
+# Not needed to build or run the containers.
+.github
+.vscode
+.idea
+.claude
+docs
+tests
+tools
+extensions
+*.md
+*.log
+Dockerfile
+docker-compose*.yml
+shopify.*.toml
+shopify.web.toml.liquid

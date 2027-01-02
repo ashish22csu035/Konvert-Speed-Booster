@@ -22,6 +22,8 @@ const ENDPOINT = "https://chromeuxreport.googleapis.com/v1/records:queryRecord";
 const TIMEOUT_MS = 15_000;
 /** How long a cached answer is reused. CrUX itself updates daily. */
 export const CRUX_CACHE_MS = 24 * 60 * 60 * 1000;
+/** Cached answers older than this are deleted by the daily cleanup job. */
+export const CRUX_RETENTION_DAYS = 7;
 
 const FORM_FACTORS = { MOBILE: "PHONE", DESKTOP: "DESKTOP" };
 
@@ -190,4 +192,18 @@ export async function getFieldData({ db, shopId, url, device, apiKey, fetchImpl 
     create: { shopId, cacheKey, url: pageUrl.slice(0, 2048), formFactor, ...saved },
   });
   return { status: result.status, data: result.data, fetchedAt: now.toISOString(), cached: false };
+}
+
+/**
+ * Deletes cached answers past their retention period. Saved audit reports
+ * keep their own copy of the field data, so history is not affected.
+ *
+ * @param {import("@prisma/client").PrismaClient} db
+ * @param {Date} [now]
+ * @returns {Promise<{ crux: number }>} Rows deleted.
+ */
+export async function cleanupCruxSnapshots(db, now = new Date()) {
+  const before = new Date(now.getTime() - CRUX_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const { count } = await db.cruxSnapshot.deleteMany({ where: { fetchedAt: { lt: before } } });
+  return { crux: count };
 }

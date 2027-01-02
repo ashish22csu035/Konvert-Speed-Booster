@@ -9,18 +9,14 @@
  */
 import { AUDIT_JOB, processAuditJob } from "../services/run-audit.server.js";
 import { getCruxApiKey, getPageSpeedApiKey } from "../services/config.server.js";
-import { getFieldData } from "../services/crux.server.js";
+import { cleanupCruxSnapshots, getFieldData } from "../services/crux.server.js";
 import { afterAuditCompleted } from "../services/audit-followup.server.js";
-import { runDueSchedules } from "../services/schedules.server.js";
-import { aggregateRumDay, cleanupMonitoringData } from "../services/rum.server.js";
 import { RECURRING_JOBS } from "./schedulers.server.js";
 
 export const JOB_NAMES = Object.freeze({
   SYSTEM_PING: "system-ping",
   AUDIT_RUN: AUDIT_JOB,
-  SCHEDULE_TICK: RECURRING_JOBS.SCHEDULE_TICK.name,
-  RUM_AGGREGATE: RECURRING_JOBS.RUM_AGGREGATE.name,
-  MONITORING_CLEANUP: RECURRING_JOBS.MONITORING_CLEANUP.name,
+  FIELD_DATA_CLEANUP: RECURRING_JOBS.FIELD_DATA_CLEANUP.name,
 });
 
 /**
@@ -41,9 +37,6 @@ export function createHandlers({
   followUp = afterAuditCompleted,
   now = () => new Date(),
 } = {}) {
-  const needDb = () => {
-    if (!db) throw new Error("This job needs a database client.");
-  };
   // T-14: field data with the CrUX key, unless tests pass their own.
   const lookupFieldData =
     fieldData !== undefined
@@ -72,30 +65,16 @@ export function createHandlers({
         fieldData: lookupFieldData,
         ...(steps && { steps }),
       });
-      // T-30 regression alerts and Fix Center verification. Never fails
-      // the job: the audit is already saved.
+      // Fix Center verification. Never fails the job: the audit is
+      // already saved.
       if (result.status === "COMPLETED") await followUp(db, data.auditId);
       return result;
     },
 
-    // T-30: starts merchant schedules that are due (every 5 minutes).
-    [JOB_NAMES.SCHEDULE_TICK]: async () => {
-      needDb();
-      return runDueSchedules({ db, now: now() });
-    },
-
-    // T-29: daily RUM aggregates for today and yesterday (UTC), hourly.
-    [JOB_NAMES.RUM_AGGREGATE]: async () => {
-      needDb();
-      const today = now();
-      const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
-      return { yesterday: await aggregateRumDay(db, yesterday), today: await aggregateRumDay(db, today) };
-    },
-
-    // T-29 / T-14 retention, daily.
-    [JOB_NAMES.MONITORING_CLEANUP]: async () => {
-      needDb();
-      return cleanupMonitoringData(db, now());
+    // T-14 retention: old cached CrUX answers, daily.
+    [JOB_NAMES.FIELD_DATA_CLEANUP]: async () => {
+      if (!db) throw new Error("This job needs a database client.");
+      return cleanupCruxSnapshots(db, now());
     },
   };
 }

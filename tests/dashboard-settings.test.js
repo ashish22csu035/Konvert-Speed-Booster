@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import {
   buildAlerts,
+  countUnconfirmedAudits,
   describeOptimizationBanner,
   scoreRange,
   setupTasks,
@@ -78,6 +79,35 @@ describe("setup progress", () => {
     assert.equal(unsynced.tasks[2].done, false);
     const pending = setupTasks({ hasCompletedAudit: true, embed: null, settings: settings(), editorUrl: EDITOR });
     assert.equal(pending.tasks[1].done, false);
+  });
+  test("unconfirmed preview link audits are explained but never complete the audit step", () => {
+    const audits = [
+      { status: "COMPLETED", accessMode: "PREVIEW_LINK", storefrontCheck: "UNVERIFIED" },
+      { status: "COMPLETED", accessMode: "PREVIEW_LINK", storefrontCheck: "UNVERIFIED" },
+      { status: "FAILED", accessMode: null, storefrontCheck: null },
+      { status: "RUNNING", accessMode: "PREVIEW_LINK", storefrontCheck: null },
+    ];
+    assert.equal(countUnconfirmedAudits(audits), 2);
+    // A confirmed preview link audit and a public audit are reliable: not counted.
+    assert.equal(countUnconfirmedAudits([
+      { status: "COMPLETED", accessMode: "PREVIEW_LINK", storefrontCheck: "STOREFRONT_CONFIRMED" },
+      { status: "COMPLETED", accessMode: "PUBLIC", storefrontCheck: null },
+      { status: "COMPLETED", accessMode: null, storefrontCheck: null },
+    ]), 0);
+
+    const base = { embed: UNKNOWN, settings: settings({ configVersion: 1, syncedVersion: 1 }), editorUrl: EDITOR };
+    const unconfirmed = setupTasks({ ...base, hasCompletedAudit: false, unconfirmedAudits: 2 });
+    assert.equal(unconfirmed.tasks[0].done, false);
+    assert.match(unconfirmed.tasks[0].note, /^2 audits through your preview link finished/);
+    assert.match(unconfirmed.tasks[0].note, /not the password page/);
+    assert.equal(unconfirmed.doneCount, 0);
+    assert.match(setupTasks({ ...base, hasCompletedAudit: false, unconfirmedAudits: 1 }).tasks[0].note, /^An audit .* it does not count/);
+    assert.equal(setupTasks({ ...base, hasCompletedAudit: false }).tasks[0].note, null);
+    // A reliable audit completes the step; no note even if unconfirmed ones exist too.
+    const done = setupTasks({ ...base, hasCompletedAudit: true, unconfirmedAudits: 2 });
+    assert.equal(done.tasks[0].done, true);
+    assert.equal(done.tasks[0].note, null);
+    assert.equal(done.doneCount, 1);
   });
 });
 

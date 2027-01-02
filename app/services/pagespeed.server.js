@@ -66,6 +66,9 @@ function errorForHttpStatus(status, body) {
  *   never in the URL.
  * @param {typeof fetch} [options.fetchImpl] Replaced in tests.
  * @param {number} [options.timeoutMs] Default 80 seconds.
+ * @param {object | null} [options.meta] Filled with what happened on the
+ *   wire, for the run's diagnostics: `startedAt` and `completedAt` (ISO
+ *   times around the HTTP request) and `httpStatus`. Never holds the URL.
  * @returns {Promise<object>} The raw response (often over 1 MB). Pass it to
  *   parsePageSpeedResponse.
  * @throws {AuditError} CONFIGURATION_ERROR for a missing, malformed or
@@ -79,6 +82,7 @@ export async function fetchPageSpeed({
   apiKey,
   fetchImpl = fetch,
   timeoutMs = TIMEOUT_MS,
+  meta = null,
 }) {
   if (!apiKey) {
     throw new AuditError(
@@ -105,6 +109,7 @@ export async function fetchPageSpeed({
   let response;
   let body;
   let bodyError;
+  if (meta) meta.startedAt = new Date().toISOString();
   try {
     response = await fetchImpl(requestUrl, {
       // Sent as a header, not in the URL, so the key cannot end up in URL logs.
@@ -129,6 +134,10 @@ export async function fetchPageSpeed({
     bodyError = error;
   }
 
+  if (meta) {
+    meta.completedAt = new Date().toISOString();
+    meta.httpStatus = response.status;
+  }
   if (!response.ok) {
     throw errorForHttpStatus(response.status, body);
   }

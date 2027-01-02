@@ -25,6 +25,7 @@ export const ERROR_CODES = Object.freeze({
   UPSTREAM_SERVER_ERROR: "UPSTREAM_SERVER_ERROR", // 5xx from Google or the page
   UPSTREAM_REJECTED: "UPSTREAM_REJECTED", // any other refusal from Google
   INVALID_RESPONSE: "INVALID_RESPONSE", // Google answered with unusable data
+  DUPLICATE_RUN: "DUPLICATE_RUN", // Google returned an earlier run again (its cache)
   TIMEOUT: "TIMEOUT",
   NETWORK_ERROR: "NETWORK_ERROR",
   DATABASE_ERROR: "DATABASE_ERROR",

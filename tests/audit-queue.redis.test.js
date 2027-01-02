@@ -100,7 +100,7 @@ describe("Audits through Redis and the worker", { skip: skipReason }, () => {
     assert.equal(finished.status, "COMPLETED");
     assert.equal(finished.performanceScore, 62);
     // The job finishes just after the audit row: the handler then runs the
-    // follow-up (regression alerts, fix verification).
+    // follow-up (fix verification).
     let state;
     for (let tries = 0; tries < 100 && state !== "completed"; tries += 1) {
       state = await queue.getJobState(`audit-${result.auditId}`);

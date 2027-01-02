@@ -10,8 +10,21 @@
  * merchant saved them and the storefront received them.
  */
 import { isSyncedSettings } from "./settings-state.js";
+import { isReliableAudit } from "../audits/storefront-check.js";
 
 export { isSyncedSettings };
+
+/**
+ * How many listed audits COMPLETED but are left out because their storefront
+ * was not confirmed (isReliableAudit). They do not complete setup or show
+ * scores; the count is only used to say so instead of "no audit yet".
+ *
+ * @param {object[]} audits From listAudits.
+ * @returns {number}
+ */
+export function countUnconfirmedAudits(audits) {
+  return audits.filter((audit) => audit.status === "COMPLETED" && !isReliableAudit(audit)).length;
+}
 
 /** Score drop that raises an alert: single runs vary, so small changes do not. */
 export const SCORE_DROP_ALERT = 10;
@@ -99,13 +112,20 @@ export function describeOptimizationBanner({ embed, settings, editorUrl }) {
 /**
  * The setup checklist. A task is done only when the data shows it.
  *
- * @param {{ hasCompletedAudit: boolean, embed: { state: string } | null,
- *   settings: object, editorUrl: string }} input
+ * @param {{ hasCompletedAudit: boolean, unconfirmedAudits?: number,
+ *   embed: { state: string } | null, settings: object, editorUrl: string }} input
+ *   `hasCompletedAudit`: a COMPLETED audit that passes isReliableAudit.
+ *   `unconfirmedAudits`: COMPLETED preview link audits whose storefront was
+ *   not confirmed; they never complete the step, but are explained.
  * @returns {{ tasks: { id: string, title: string, description: string,
  *   done: boolean, note: string | null, action: object }[],
  *   doneCount: number, total: number }}
  */
-export function setupTasks({ hasCompletedAudit, embed, settings, editorUrl }) {
+export function setupTasks({ hasCompletedAudit, unconfirmedAudits = 0, embed, settings, editorUrl }) {
+  const auditNote =
+    !hasCompletedAudit && unconfirmedAudits > 0
+      ? `${unconfirmedAudits === 1 ? "An audit" : `${unconfirmedAudits} audits`} through your preview link finished, but PageSpeed's result did not confirm that your storefront, not the password page, was tested, so ${unconfirmedAudits === 1 ? "it does" : "they do"} not count yet.`
+      : null;
   const embedNote = !embed
     ? "Checking…"
     : embed.state === "unknown"
@@ -117,7 +137,7 @@ export function setupTasks({ hasCompletedAudit, embed, settings, editorUrl }) {
       title: "Run your first audit",
       description: "Measure your storefront with Google PageSpeed Insights.",
       done: hasCompletedAudit,
-      note: null,
+      note: auditNote,
       action: { label: "Go to Audits", href: "/app/audits" },
     },
     {
@@ -166,9 +186,8 @@ export function scoreRange(audits, latest) {
 }
 
 /**
- * Alerts the existing data supports, most important first. There is no
- * monitoring yet, so these come only from settings, the embed status and
- * saved audits.
+ * Alerts the existing data supports, most important first: from settings,
+ * the embed status and saved audits.
  *
  * @param {{ settings: object, embed: { state: string } | null, audits: object[] }} input
  * @returns {{ id: string, tone: string, title: string, message: string,

@@ -10,7 +10,9 @@
  * - Action: works out the URL for the chosen theme and page
  *   (resolveAuditTarget) and queues the audit with startAudit
  *   (run-audit.server.js). It returns at once; the background worker
- *   (`npm run worker`) runs PageSpeed.
+ *   (`npm run worker`) runs PageSpeed. A password-protected store is audited
+ *   through the preview link saved in Settings; without a usable one the
+ *   request is refused with a link to Settings (`settingsHref`).
  * - Page: AuditForm submits through a fetcher. The queued or running audit is
  *   followed with useAuditStatus (polling /app/audit-status/:id); when it
  *   finishes, the loader data is reloaded, so the new audit appears in the
@@ -26,7 +28,8 @@ import {
   listAudits,
   listComparableAudits,
 } from "../services/audit-store.server";
-import { startAudit } from "../services/run-audit.server";
+import { ACCESS_REFUSAL_CODES, startAudit } from "../services/run-audit.server";
+import { getStorefrontAccess } from "../services/storefront-access.server";
 import {
   loadStoreContext,
   lookupStorefrontPath,
@@ -38,24 +41,28 @@ import { useAuditStatus } from "../audits/use-audit-status";
 import { buildComparison } from "../audits/compare";
 import { DEVICE_LABELS, formatDateTime } from "../audits/format";
 import { pageTypeLabel, themeLabel } from "../audits/targets";
+import { isReliableAudit } from "../audits/storefront-check";
 import { AuditForm } from "../components/audits/AuditForm";
 import { AuditHistory } from "../components/audits/AuditHistory";
 import { AuditReport } from "../components/audits/AuditReport";
 import { ThemeComparison } from "../components/audits/ThemeComparison";
+import { StorefrontCheckNotice } from "../components/audits/StorefrontCheckNotice";
 import { SECTIONS } from "../navigation/sections";
 
 // Shopify admin page where the storefront password is turned off.
 const PASSWORD_SETTINGS_URL = "shopify://admin/online_store/preferences";
+const APP_SETTINGS_URL = "/app/settings";
 
 // The shop always comes from the verified session, never from the browser.
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
 
   const audits = await listAudits(db, session.shop);
-  const [comparable, latest, store] = await Promise.all([
+  const [comparable, latest, store, access] = await Promise.all([
     listComparableAudits(db, session.shop),
     findLatestCompletedAudit(db, session.shop),
     loadStoreContext(admin, session),
+    getStorefrontAccess(db, session.shop),
   ]);
 
   return {
@@ -63,6 +70,8 @@ export const loader = async ({ request }) => {
     comparison: buildComparison(comparable, store.themes),
     latest,
     store,
+    // The preview link's status only, never the link.
+    previewLink: access.previewLink,
     // Only whether a key exists is sent to the browser, never the key.
     hasApiKey: Boolean(getPageSpeedApiKey()),
   };
@@ -91,14 +100,48 @@ export const action = async ({ request }) => {
   // Returns as soon as the audit is queued: { auditId, status: "QUEUED" },
   // { auditId, status: "FAILED", errorMessage } when the queue is down, or
   // { error } when the request was refused.
-  return startAudit({
+  const result = await startAudit({
     db,
     shopDomain: session.shop,
     url: target.url,
     device: form.get("device"),
-    target,
+    // The Admin API's answer on the storefront password (null when unknown).
+    target: { ...target, passwordEnabled: store.passwordEnabled },
   });
+  return Object.values(ACCESS_REFUSAL_CODES).includes(result.code)
+    ? { ...result, settingsHref: APP_SETTINGS_URL }
+    : result;
 };
+
+// Shown while the storefront is password-protected.
+function PasswordBanner({ previewLink }) {
+  if (previewLink?.saved && previewLink.status !== "EXPIRED") {
+    return (
+      <s-banner tone="info" heading="Your storefront is password-protected">
+        Audits are sent through the preview link saved in Settings, and each
+        result is checked to confirm PageSpeed saw your storefront, not the
+        password page.
+        {previewLink.status === "OK" ? "" : " The link has not been confirmed yet; it is checked before each audit."}
+        <s-button slot="secondary-actions" href={APP_SETTINGS_URL}>
+          Manage preview link
+        </s-button>
+      </s-banner>
+    );
+  }
+  return (
+    <s-banner tone="warning" heading="Your storefront is password-protected">
+      {previewLink?.status === "EXPIRED"
+        ? "Your saved preview link has expired, so audits would only reach the password page. Save a new preview link in Settings to audit your storefront."
+        : "To audit your actual storefront instead of the password page, add a theme preview link in Settings. Google PageSpeed cannot enter your storefront password."}
+      <s-button slot="secondary-actions" href={APP_SETTINGS_URL}>
+        Open Settings
+      </s-button>
+      <s-button slot="secondary-actions" href={PASSWORD_SETTINGS_URL} target="_top">
+        Open password settings
+      </s-button>
+    </s-banner>
+  );
+}
 
 // The outcome of the audit this page followed, once it has finished.
 function ResultBanner({ result }) {
@@ -171,13 +214,14 @@ function LatestReport({ audit }) {
           <s-link href={`/app/audits/${audit.id}`}>Open this report on its own page</s-link>
         </s-stack>
       </s-section>
+      <StorefrontCheckNotice audit={audit} />
       <AuditReport audit={audit} />
     </>
   );
 }
 
 export default function AuditsPage() {
-  const { audits, comparison, latest, store, hasApiKey } = useLoaderData();
+  const { audits, comparison, latest, store, previewLink, hasApiKey } = useLoaderData();
   const fetcher = useFetcher();
   const started = fetcher.state === "idle" ? fetcher.data : undefined;
   // The audit to follow: the one this page just queued, or one already
@@ -216,18 +260,7 @@ export default function AuditsPage() {
         </s-banner>
       )}
 
-      {store.passwordEnabled === true && (
-        <s-banner tone="warning" heading="Your storefront is password-protected">
-          Visitors, and Google&apos;s PageSpeed test, see only the password page,
-          so audits would measure that page instead of your store. PageSpeed
-          cannot enter a password. To audit, turn off the storefront password
-          in your Online Store preferences, run your audits, then turn it back
-          on if you need it.
-          <s-button slot="secondary-actions" href={PASSWORD_SETTINGS_URL} target="_top">
-            Open password settings
-          </s-button>
-        </s-banner>
-      )}
+      {store.passwordEnabled === true && <PasswordBanner previewLink={previewLink} />}
 
       {activeAudit && <ProgressBanner audit={activeAudit} />}
 
@@ -243,7 +276,12 @@ export default function AuditsPage() {
         collections={store.collections}
         pagesStatus={store.pagesStatus}
       />
-      <ThemeComparison comparison={comparison} themesStatus={store.themesStatus} hasDrafts={hasDrafts} />
+      <ThemeComparison
+        comparison={comparison}
+        themesStatus={store.themesStatus}
+        hasDrafts={hasDrafts}
+        unconfirmedCount={audits.filter((audit) => audit.status === "COMPLETED" && !isReliableAudit(audit)).length}
+      />
       <LatestReport audit={latest} />
       <AuditHistory audits={audits} themes={store.themes} />
     </s-page>

@@ -6,6 +6,7 @@ import {
 } from "../../audits/format";
 import { pageTypeLabel, themeLabel } from "../../audits/targets";
 import { outdatedReason } from "../../audits/compare";
+import { isReliableAudit } from "../../audits/storefront-check.js";
 
 function pageText(audit) {
   let path = audit.requestedUrl;
@@ -79,6 +80,9 @@ export function AuditHistory({ audits, themes }) {
                         {STATUS_BADGES[audit.status].label}
                       </s-badge>
                       {outdated && <s-badge tone="neutral">{`Outdated: ${outdated}`}</s-badge>}
+                      {audit.status === "COMPLETED" && !isReliableAudit(audit) && (
+                        <s-badge tone="warning">Storefront not confirmed</s-badge>
+                      )}
                     </s-stack>
                   </s-table-cell>
                   <s-table-cell>

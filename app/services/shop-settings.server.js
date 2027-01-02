@@ -42,12 +42,6 @@ export const FEATURE_FIELDS = {
   prefetchEnabled: "prefetch",
 };
 
-// Real-user monitoring (T-29): off by default; when on, the percentage of
-// page views that load the measuring script (settings/rum.js).
-import { RUM_SAMPLE_RATES } from "../settings/rum.js";
-
-export { RUM_SAMPLE_RATES };
-
 const UNIQUE_CONSTRAINT_ERROR = "P2002";
 
 /**
@@ -78,17 +72,6 @@ export function validateSettingsInput(input) {
     if (raw === undefined || raw === null || raw === "false") features[field] = false;
     else if (raw === "true") features[field] = true;
     else errors[field] = "Choose whether this optimization is on or off.";
-  }
-
-  let rumEnabled = false;
-  if (input?.rumEnabled === "true") rumEnabled = true;
-  else if (input?.rumEnabled !== undefined && input?.rumEnabled !== null && input?.rumEnabled !== "false") {
-    errors.rumEnabled = "Choose whether real-user monitoring is on or off.";
-  }
-  let rumSampleRate;
-  if (input?.rumSampleRate !== undefined && input?.rumSampleRate !== null && input?.rumSampleRate !== "") {
-    rumSampleRate = Number(input.rumSampleRate);
-    if (!RUM_SAMPLE_RATES.includes(rumSampleRate)) errors.rumSampleRate = "Choose a sample rate from the list.";
   }
 
   const text = input?.excludedScripts ?? "";
@@ -127,8 +110,6 @@ export function validateSettingsInput(input) {
           optimizationEnabled,
           excludedScripts,
           ...features,
-          rumEnabled,
-          ...(rumSampleRate !== undefined && { rumSampleRate }),
         },
       };
 }
@@ -187,12 +168,8 @@ export async function saveShopSettings(db, shopDomain, value) {
     features[field] =
       typeof value[field] === "boolean" ? value[field] : current[field] === true;
   }
-  const rumEnabled = typeof value.rumEnabled === "boolean" ? value.rumEnabled : current.rumEnabled === true;
-  const rumSampleRate = Number.isInteger(value.rumSampleRate) ? value.rumSampleRate : current.rumSampleRate;
   const changed =
     current.optimizationEnabled !== value.optimizationEnabled ||
-    (current.rumEnabled === true) !== rumEnabled ||
-    current.rumSampleRate !== rumSampleRate ||
     JSON.stringify(current.excludedScripts) !==
       JSON.stringify(value.excludedScripts) ||
     Object.keys(FEATURE_FIELDS).some(
@@ -207,8 +184,6 @@ export async function saveShopSettings(db, shopDomain, value) {
       optimizationEnabled: value.optimizationEnabled,
       excludedScripts: value.excludedScripts,
       ...features,
-      rumEnabled,
-      rumSampleRate,
       configVersion: { increment: 1 },
     },
     include: { shop: true },
@@ -274,8 +249,8 @@ export const isSynced = (settings) =>
  * @param {object} settings A ShopSettings record.
  * @returns {{ schema: number, enabled: boolean, version: number,
  *   excludedScripts: string[], features: { lazyEmbeds: boolean,
- *   prefetch: boolean }, rum: { enabled: boolean, sampleRate: number } }}
- *   Features and RUM are published as saved; the runtime ignores them while
+ *   prefetch: boolean } }}
+ *   Features are published as saved; the runtime ignores them while
  *   `enabled` is false.
  */
 export function toStorefrontConfig(settings) {
@@ -292,9 +267,5 @@ export function toStorefrontConfig(settings) {
         settings[field] === true,
       ]),
     ),
-    rum: {
-      enabled: settings.rumEnabled === true,
-      sampleRate: RUM_SAMPLE_RATES.includes(settings.rumSampleRate) ? settings.rumSampleRate : 10,
-    },
   };
 }

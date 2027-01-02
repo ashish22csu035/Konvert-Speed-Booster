@@ -28,7 +28,7 @@ import { SECTIONS } from "../navigation/sections";
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const [audit, findings, scanImages, products] = await Promise.all([
-    findLatestCompletedAudit(db, session.shop),
+    findLatestCompletedAudit(db, session.shop, { reliableOnly: true }),
     listScanFindings(db, session.shop),
     listScanImages(db, session.shop),
     readProductImages(admin, session),

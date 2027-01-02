@@ -125,8 +125,6 @@ describe("shop settings in the database", { skip: skipReason }, () => {
       version: settings.configVersion,
       excludedScripts: ["cdn.example.com/a.js"],
       features: { lazyEmbeds: false, prefetch: false },
-      // T-29: only the on/off switch and sample rate reach the storefront.
-      rum: { enabled: false, sampleRate: 10 },
     });
     assert.ok(!metafield.value.includes(domain), "no shop domain published");
 

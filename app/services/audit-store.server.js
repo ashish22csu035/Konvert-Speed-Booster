@@ -18,6 +18,7 @@
  */
 import { Prisma } from "@prisma/client";
 import { findPrevious } from "../audits/before-after.js";
+import { CHECK_STATUSES, isReliableAudit } from "../audits/storefront-check.js";
 
 // No single PageSpeed run can take this long (it times out after 80 s), so
 // an audit "running" with no progress for this long must have been
@@ -32,6 +33,20 @@ const QUEUED_STALE_AFTER_MS = 30 * 60 * 1000;
 const RECORD_NOT_FOUND = "P2025";
 /** Statuses that hold the shop's running lock. */
 export const ACTIVE_STATUSES = ["QUEUED", "RUNNING"];
+
+/**
+ * The database form of isReliableAudit (audits/storefront-check.js): leaves
+ * out preview link audits whose storefront was not confirmed. Written out
+ * with OR, because `not` alone would also drop older audits whose
+ * accessMode is null.
+ */
+export const RELIABLE_AUDIT_WHERE = Object.freeze({
+  OR: [
+    { accessMode: null },
+    { accessMode: { not: "PREVIEW_LINK" } },
+    { storefrontCheck: CHECK_STATUSES.CONFIRMED },
+  ],
+});
 const HISTORY_LIMIT = 25;
 
 /**
@@ -178,22 +193,22 @@ export async function recordPsiRequest(db, id) {
  *   pageType?: string | null,
  *   theme?: { id: string | null, name: string | null, role: string } | null }} audit
  *   pageType and theme are optional (see audit-target.server.js); runCount
- *   is the PageSpeed runs to make (T-16); scheduleId links a scheduled audit.
+ *   is the PageSpeed runs to make (T-16); accessMode is PUBLIC or PREVIEW_LINK (run-audit.server.js).
  * @param {"QUEUED" | "RUNNING"} [status]
  * @returns {Promise<object>} The new AuditRun.
  * @throws Prisma error P2002 when the shop already has a running audit.
  */
 export async function createRunningAudit(
   db,
-  { shopId, url, device, pageType = null, theme = null, runCount = 1, scheduleId = null },
+  { shopId, url, device, pageType = null, theme = null, runCount = 1, accessMode = null },
   status = "RUNNING",
 ) {
   return db.auditRun.create({
     data: {
       shopId,
+      accessMode,
       status,
       runCount,
-      scheduleId,
       requestedUrl: url,
       device,
       runningLock: shopId,
@@ -247,6 +262,8 @@ export async function completeAudit(db, id, report) {
     bestPracticesScore: scores.bestPractices,
     seoScore: scores.seo,
     report: details,
+    // The outcome alone, for lists; the evidence stays in the report.
+    storefrontCheck: typeof details.storefrontCheck?.status === "string" ? details.storefrontCheck.status : null,
     runResults: Prisma.DbNull,
   });
   return updated !== null;
@@ -379,7 +396,6 @@ export async function listAudits(db, shopDomain) {
       startedAt: true,
       runCount: true,
       completedRuns: true,
-      scheduleId: true,
       performanceScore: true,
       createdAt: true,
       completedAt: true,
@@ -388,6 +404,8 @@ export async function listAudits(db, shopDomain) {
       themeId: true,
       themeName: true,
       themeRole: true,
+      accessMode: true,
+      storefrontCheck: true,
     },
   });
 }
@@ -408,6 +426,7 @@ export async function listComparableAudits(db, shopDomain) {
       themeRole: { not: null },
       pageType: { not: null },
       performanceScore: { not: null },
+      ...RELIABLE_AUDIT_WHERE,
     },
     orderBy: { createdAt: "desc" },
     take: 200,
@@ -421,6 +440,8 @@ export async function listComparableAudits(db, shopDomain) {
       themeName: true,
       themeRole: true,
       performanceScore: true,
+      accessMode: true,
+      storefrontCheck: true,
       createdAt: true,
     },
   });
@@ -431,11 +452,14 @@ export async function listComparableAudits(db, shopDomain) {
  *
  * @param {import("@prisma/client").PrismaClient} db
  * @param {string} shopDomain From the verified session.
+ * @param {{ reliableOnly?: boolean }} [options] With `reliableOnly`, skips
+ *   preview link audits whose storefront was not confirmed (isReliableAudit),
+ *   for pages that treat the audit as the store's performance.
  * @returns {Promise<object | null>}
  */
-export async function findLatestCompletedAudit(db, shopDomain) {
+export async function findLatestCompletedAudit(db, shopDomain, { reliableOnly = false } = {}) {
   return db.auditRun.findFirst({
-    where: { shop: { domain: shopDomain }, status: "COMPLETED" },
+    where: { shop: { domain: shopDomain }, status: "COMPLETED", ...(reliableOnly ? RELIABLE_AUDIT_WHERE : {}) },
     orderBy: { createdAt: "desc" },
     omit: { runResults: true },
   });
@@ -444,7 +468,8 @@ export async function findLatestCompletedAudit(db, shopDomain) {
 /**
  * The most recent earlier COMPLETED audit of the same shop that tested the
  * same page path on the same device (see audits/before-after.js), with its
- * report JSON, or null.
+ * report JSON, or null. Unconfirmed preview link audits are never compared:
+ * null when `audit` is one, and they are never picked as the earlier one.
  *
  * @param {import("@prisma/client").PrismaClient} db
  * @param {string} shopDomain From the verified session.
@@ -452,6 +477,7 @@ export async function findLatestCompletedAudit(db, shopDomain) {
  * @returns {Promise<object | null>}
  */
 export async function findPreviousComparableAudit(db, shopDomain, audit) {
+  if (!isReliableAudit(audit)) return null;
   const candidates = await db.auditRun.findMany({
     where: {
       shop: { domain: shopDomain },
@@ -459,6 +485,7 @@ export async function findPreviousComparableAudit(db, shopDomain, audit) {
       device: audit.device,
       createdAt: { lt: audit.createdAt },
       id: { not: audit.id },
+      ...RELIABLE_AUDIT_WHERE,
     },
     orderBy: { createdAt: "desc" },
     take: 100,

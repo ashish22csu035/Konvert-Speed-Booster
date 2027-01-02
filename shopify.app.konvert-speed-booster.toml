@@ -12,7 +12,7 @@ application_url = "https://example.com"
 embedded = true
 
 [access_scopes]
-scopes = "read_themes,read_products,write_app_proxy"
+scopes = "read_themes,read_products"
 
 [auth]
 # Replace with the actual callback URL configured in your application.
@@ -42,13 +42,6 @@ compliance_topics = [
   "customers/redact",
   "shop/redact"
 ]
-
-[app_proxy]
-# Replace with the actual HTTPS application URL when configuring
-# the tunnel. Preserve the /proxy path.
-url = "https://example.com/proxy"
-prefix = "apps"
-subpath = "konvert"
 
 [network_access]
 # Populate with external origins contacted by the theme extension.

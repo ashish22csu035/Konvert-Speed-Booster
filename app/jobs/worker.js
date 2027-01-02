@@ -27,6 +27,7 @@ import { createHandlers } from "./handlers.server.js";
 import { runJob } from "./run-job.server.js";
 import { createQueue } from "./queue.server.js";
 import { registerRecurringJobs } from "./schedulers.server.js";
+import { startHeartbeat } from "./heartbeat.server.js";
 
 /**
  * Creates a worker. Exported for tests; the process entry below uses it.
@@ -99,17 +100,27 @@ async function main() {
   await worker.waitUntilReady();
   console.log(`[worker] started, queue "${QUEUE_NAME}" on ${describeRedis(redis)}`);
 
-  // Recurring jobs (schedule tick, RUM aggregation, cleanup). Idempotent.
-  const schedulerQueue = createQueue({ redis });
+  // Recurring jobs (field data cleanup). Idempotent.
+  const queue = createQueue({ redis });
+  // ioredis reconnects by itself; the worker logs connection errors.
+  queue.on("error", () => {});
   try {
-    await schedulerQueue.waitUntilReady();
-    const names = await registerRecurringJobs(schedulerQueue);
+    await queue.waitUntilReady();
+    const names = await registerRecurringJobs(queue);
     console.log(`[worker] recurring jobs: ${names.join(", ")}`);
   } catch (error) {
     console.error(`[worker] recurring jobs not registered: ${error?.code ?? error?.name ?? "unknown"}`);
-  } finally {
-    await schedulerQueue.close().catch(() => {});
   }
+
+  // For the container's health check (healthcheck.js); off unless the file is
+  // named in the environment.
+  const stopHeartbeat = startHeartbeat({
+    file: process.env.WORKER_HEARTBEAT_FILE,
+    check: async () => {
+      if (!worker.isRunning()) throw new Error("The worker is not running.");
+      await Promise.all([queue.getJobCounts("active"), db.$queryRaw`SELECT 1`]);
+    },
+  });
 
   let stopping = false;
   const stop = async (signal) => {
@@ -119,7 +130,9 @@ async function main() {
     }
     stopping = true;
     console.log(`[worker] ${signal} received, finishing running jobs (up to ${SHUTDOWN_TIMEOUT_MS / 1000} s)`);
+    stopHeartbeat();
     const closed = await closeWorker(worker);
+    await queue.close().catch(() => {});
     await db.$disconnect().catch(() => {});
     console.log(closed ? "[worker] stopped" : "[worker] timed out waiting for jobs, exiting");
     process.exit(closed ? 0 : 1);

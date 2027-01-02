@@ -49,16 +49,10 @@ export const SECTIONS = {
     description:
       "Issues found in your audits and scans, with evidence and step-by-step fixes.",
   },
-  monitoring: {
-    path: "/app/monitoring",
-    title: "Monitoring",
-    description:
-      "Track speed over time and get alerted when your store gets slower.",
-  },
   settings: {
     path: "/app/settings",
     title: "Settings",
     description:
-      "Manage your storefront password, alerts, plan and app data.",
+      "Manage your storefront password, optimizations and app data.",
   },
 };

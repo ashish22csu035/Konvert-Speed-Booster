@@ -1,5 +1,6 @@
 import { compareAudits } from "../../audits/before-after";
 import { formatDateTime, formatMetric, LAB_METRICS, NOT_AVAILABLE } from "../../audits/format";
+import { isReliableAudit, UNRELIABLE_EXPLANATION } from "../../audits/storefront-check.js";
 
 const signed = (value, format) => (value > 0 ? `+${format(value)}` : `−${format(-value)}`);
 
@@ -28,6 +29,9 @@ function metricChange(row) {
  *   audits with their report JSON.
  */
 export function BeforeAfter({ audit, previous }) {
+  if (!isReliableAudit(audit)) {
+    return <s-paragraph>Not compared. {UNRELIABLE_EXPLANATION}</s-paragraph>;
+  }
   const comparison = previous ? compareAudits(previous, audit) : null;
   if (!comparison) {
     return (

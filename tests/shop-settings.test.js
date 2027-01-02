@@ -22,7 +22,6 @@ test("accepts a valid form and normalises the exclusion list", () => {
       excludedScripts: ["cdn.example.com/widget.js", "/cart.js"],
       lazyEmbedsEnabled: false,
       prefetchEnabled: false,
-      rumEnabled: false,
     },
   });
 });
@@ -30,19 +29,8 @@ test("accepts a valid form and normalises the exclusion list", () => {
 test("an empty exclusion list and 'off' are valid", () => {
   assert.deepEqual(
     validateSettingsInput({ optimizationEnabled: "false", excludedScripts: "" }),
-    { value: { optimizationEnabled: false, excludedScripts: [], lazyEmbedsEnabled: false, prefetchEnabled: false, rumEnabled: false } },
+    { value: { optimizationEnabled: false, excludedScripts: [], lazyEmbedsEnabled: false, prefetchEnabled: false } },
   );
-});
-
-test("real-user monitoring: exact on/off and a listed sample rate (T-29)", () => {
-  const ok = validateSettingsInput({ optimizationEnabled: "true", rumEnabled: "true", rumSampleRate: "25" });
-  assert.equal(ok.value.rumEnabled, true);
-  assert.equal(ok.value.rumSampleRate, 25);
-  assert.equal("rumSampleRate" in validateSettingsInput({ optimizationEnabled: "true" }).value, false, "absent keeps the saved rate");
-  for (const rumSampleRate of ["0", "7", "101", "abc", "-5"]) {
-    assert.ok(validateSettingsInput({ optimizationEnabled: "true", rumSampleRate }).errors?.rumSampleRate, rumSampleRate);
-  }
-  assert.ok(validateSettingsInput({ optimizationEnabled: "true", rumEnabled: "yes" }).errors?.rumEnabled);
 });
 
 test("the toggle must be exactly true or false", () => {
@@ -103,8 +91,6 @@ test("the storefront config holds only public runtime fields", () => {
     excludedScripts: ["cdn.example.com/a.js"],
     lazyEmbedsEnabled: true,
     prefetchEnabled: false,
-    rumEnabled: true,
-    rumSampleRate: 25,
     configVersion: 7,
     syncedVersion: 6,
     syncError: "x",
@@ -116,7 +102,6 @@ test("the storefront config holds only public runtime fields", () => {
     version: 7,
     excludedScripts: ["cdn.example.com/a.js"],
     features: { lazyEmbeds: true, prefetch: false },
-    rum: { enabled: true, sampleRate: 25 },
   });
 });
 

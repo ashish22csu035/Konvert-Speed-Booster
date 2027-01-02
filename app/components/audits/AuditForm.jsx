@@ -124,6 +124,12 @@ export function AuditForm({ fetcher, themes, themesStatus, storeUrl, activeAudit
         {error && (
           <s-banner tone="critical" heading="The audit was not started">
             {error}
+            {/* Set for password-protected stores without a usable preview link. */}
+            {fetcher.data?.settingsHref && (
+              <s-button slot="secondary-actions" href={fetcher.data.settingsHref}>
+                Open Settings
+              </s-button>
+            )}
           </s-banner>
         )}
         <s-grid gridTemplateColumns={FIELD_COLUMNS} gap="base">

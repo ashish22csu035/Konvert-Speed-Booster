@@ -1,25 +1,28 @@
 /**
- * @file Recurring jobs (T-29, T-30), registered with BullMQ's job
- * schedulers when the worker starts. Schedulers live in Redis (persistent,
- * with its append-only file) and upsertJobScheduler replaces an existing
- * scheduler with the same ID, so restarting the worker — or running two
- * workers — never creates duplicates.
- *
- * Merchant schedules are not BullMQ schedulers: they are rows in MySQL
- * (AuditSchedule) that the "schedule-tick" job checks every few minutes, so
- * they survive Redis being emptied and stay scoped to their shop.
+ * @file Recurring jobs, registered with BullMQ's job schedulers when the
+ * worker starts. Schedulers live in Redis (persistent, with its append-only
+ * file) and upsertJobScheduler replaces an existing scheduler with the same
+ * ID, so restarting the worker — or running two workers — never creates
+ * duplicates.
  */
 export const RECURRING_JOBS = Object.freeze({
-  SCHEDULE_TICK: { name: "schedule-tick", every: 5 * 60 * 1000 },
-  RUM_AGGREGATE: { name: "rum-aggregate", every: 60 * 60 * 1000 },
-  MONITORING_CLEANUP: { name: "monitoring-cleanup", every: 24 * 60 * 60 * 1000 },
+  FIELD_DATA_CLEANUP: { name: "field-data-cleanup", every: 24 * 60 * 60 * 1000 },
 });
+
+/**
+ * Schedulers registered by earlier versions (real-user monitoring and
+ * scheduled audits, both removed). They survive in Redis, so a worker
+ * deletes them at start-up; otherwise they would keep adding jobs that no
+ * handler runs.
+ */
+export const RETIRED_JOB_SCHEDULERS = Object.freeze(["schedule-tick", "rum-aggregate", "monitoring-cleanup"]);
 
 /**
  * @param {import("bullmq").Queue} queue
  * @returns {Promise<string[]>} The registered job names.
  */
 export async function registerRecurringJobs(queue) {
+  for (const id of RETIRED_JOB_SCHEDULERS) await queue.removeJobScheduler(id);
   const names = [];
   for (const job of Object.values(RECURRING_JOBS)) {
     await queue.upsertJobScheduler(

@@ -1,20 +1,19 @@
 /**
  * @file Field (real-visitor) metric definitions shared by the Chrome UX
- * Report service (T-14, services/crux.server.js), real-user monitoring
- * (T-29) and the pages that show them. Pure and browser-safe.
+ * Report service (T-14, services/crux.server.js) and the pages that show
+ * them. Pure and browser-safe.
  */
 
 /**
  * Metrics with Google's thresholds: a value at or below `good` is good,
- * above `poor` is poor. `api` is the CrUX API name, `rum` the web-vitals
- * name.
+ * above `poor` is poor. `api` is the CrUX API name.
  */
 export const FIELD_METRICS = [
-  { key: "lcp", api: "largest_contentful_paint", rum: "LCP", short: "LCP", label: "Largest Contentful Paint", good: 2500, poor: 4000 },
-  { key: "inp", api: "interaction_to_next_paint", rum: "INP", short: "INP", label: "Interaction to Next Paint", good: 200, poor: 500 },
-  { key: "cls", api: "cumulative_layout_shift", rum: "CLS", short: "CLS", label: "Cumulative Layout Shift", good: 0.1, poor: 0.25 },
-  { key: "fcp", api: "first_contentful_paint", rum: "FCP", short: "FCP", label: "First Contentful Paint", good: 1800, poor: 3000 },
-  { key: "ttfb", api: "experimental_time_to_first_byte", rum: "TTFB", short: "TTFB", label: "Time to First Byte", good: 800, poor: 1800 },
+  { key: "lcp", api: "largest_contentful_paint", short: "LCP", label: "Largest Contentful Paint", good: 2500, poor: 4000 },
+  { key: "inp", api: "interaction_to_next_paint", short: "INP", label: "Interaction to Next Paint", good: 200, poor: 500 },
+  { key: "cls", api: "cumulative_layout_shift", short: "CLS", label: "Cumulative Layout Shift", good: 0.1, poor: 0.25 },
+  { key: "fcp", api: "first_contentful_paint", short: "FCP", label: "First Contentful Paint", good: 1800, poor: 3000 },
+  { key: "ttfb", api: "experimental_time_to_first_byte", short: "TTFB", label: "Time to First Byte", good: 800, poor: 1800 },
 ];
 
 /** Core Web Vitals among FIELD_METRICS. */

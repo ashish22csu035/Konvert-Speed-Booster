@@ -5,6 +5,15 @@
 // tests/helpers/test-db.js). PageSpeed is mocked.
 import test, { after, before, describe } from "node:test";
 import assert from "node:assert/strict";
+
+// Every PageSpeed request carries its own ksb_run marker (run-audit.server.js);
+// checks it is there and returns the URL without it.
+function withoutRunMarker(sentUrl) {
+  const url = new URL(sentUrl);
+  assert.match(url.searchParams.get("ksb_run") ?? "", /^[0-9a-f-]{36}$/);
+  url.searchParams.delete("ksb_run");
+  return url.href;
+}
 import { createTestDatabase, skipReason } from "./helpers/test-db.js";
 import {
   findLatestCompletedAudit,
@@ -62,7 +71,7 @@ describe("Audits page data", { skip: skipReason }, () => {
       sent,
     });
 
-    assert.deepEqual(sent, ["https://shop.example.com/?preview_theme_id=2"]);
+    assert.deepEqual(sent.map(withoutRunMarker), ["https://shop.example.com/?preview_theme_id=2"]);
     const [row] = await listAudits(db, shop);
     assert.equal(row.id, auditId);
     assert.equal(row.pageType, "home");
@@ -77,7 +86,7 @@ describe("Audits page data", { skip: skipReason }, () => {
     const sent = [];
     await run(shop, { url: "https://shop.example.com/?preview_theme_id=5", sent });
 
-    assert.deepEqual(sent, ["https://shop.example.com/"]);
+    assert.deepEqual(sent.map(withoutRunMarker), ["https://shop.example.com/"]);
     const [row] = await listAudits(db, shop);
     assert.equal(row.pageType, null);
     assert.equal(row.themeRole, null);

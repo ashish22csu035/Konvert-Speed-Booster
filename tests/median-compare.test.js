@@ -128,3 +128,16 @@ test("labels say whether an audit is a median or a single run", () => {
   assert.deepEqual(describeAggregation({ report: buildMedianReport([runReport(1, 1, "a"), runReport(2, 2, "b"), runReport(3, 3, "c")]) }), { runCount: 3, isMedian: true, label: "Median of 3 runs" });
   assert.deepEqual(describeAggregation({ report: { scores: {} } }), { runCount: 1, isMedian: false, label: "Single run" });
 });
+
+// Audits saved before each PageSpeed request was recorded: identical runs
+// are flagged as one result served several times.
+test("identical runs without request records are flagged as one PageSpeed result", async () => {
+  const { looksLikeOneRunRepeated } = await import("../app/audits/median.js");
+  const run = (n, perf, lcpMs, request = null) => ({ run: n, scores: { performance: perf }, metrics: { lcpMs }, request });
+  assert.equal(looksLikeOneRunRepeated([run(1, 86, 3606), run(2, 86, 3606), run(3, 86, 3606)]), true);
+  assert.equal(looksLikeOneRunRepeated([run(1, 86, 3606), run(2, 86, 3610), run(3, 86, 3606)]), false);
+  // Recorded runs prove themselves with their own request data.
+  const recorded = [1, 2, 3].map((n) => run(n, 86, 3606, { fetchTime: `2026-12-30T10:0${n}:00Z` }));
+  assert.equal(looksLikeOneRunRepeated(recorded), false);
+  assert.equal(looksLikeOneRunRepeated([run(1, 86, 3606)]), false);
+});

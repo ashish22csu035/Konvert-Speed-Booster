@@ -4,9 +4,12 @@
  * services/audit-store.server.js) and never creates a score.
  *
  * Two audits are compared only when they tested the same page path on the
- * same device: a mobile score is never set against a desktop one.
+ * same device: a mobile score is never set against a desktop one. Preview
+ * link audits whose storefront was not confirmed are never compared
+ * (isReliableAudit); listComparableAudits already leaves them out.
  */
 import { pageTypeLabel } from "./targets.js";
+import { isReliableAudit } from "./storefront-check.js";
 
 function pathOf(audit) {
   try {
@@ -50,7 +53,7 @@ export function buildComparison(audits, themes) {
   const drafts = new Map();
 
   for (const audit of audits) {
-    if (typeof audit.performanceScore !== "number") continue;
+    if (typeof audit.performanceScore !== "number" || !isReliableAudit(audit)) continue;
     const key = keyOf(audit);
     if (audit.themeRole === "MAIN") {
       if (liveTheme && audit.themeId !== liveTheme.id) continue;

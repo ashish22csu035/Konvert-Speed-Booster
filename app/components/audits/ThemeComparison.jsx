@@ -32,7 +32,7 @@ function Difference({ value }) {
  *   hasDrafts: boolean | null,
  * }} props `hasDrafts` is null when the theme list is unknown.
  */
-export function ThemeComparison({ comparison, themesStatus, hasDrafts }) {
+export function ThemeComparison({ comparison, themesStatus, hasDrafts, unconfirmedCount = 0 }) {
   let empty = null;
   if (comparison.drafts.length === 0) {
     if (themesStatus !== "ok") {
@@ -52,6 +52,13 @@ export function ThemeComparison({ comparison, themesStatus, hasDrafts }) {
           same device are compared, and each score is a single run, so small
           differences may be noise. Real-visitor data is not compared here.
         </s-text>
+        {unconfirmedCount > 0 && (
+          <s-text color="subdued">
+            {unconfirmedCount === 1 ? "One recent audit is" : `${unconfirmedCount} recent audits are`} left
+            out: PageSpeed&apos;s result could not be confirmed to show your
+            storefront rather than the password page.
+          </s-text>
+        )}
         {empty ? (
           <s-paragraph>{empty}</s-paragraph>
         ) : (

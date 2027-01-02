@@ -1,5 +1,5 @@
 /* eslint-env node */
-// T-29 / T-30 recurring jobs against a real Redis server: registration on
+// Recurring jobs against a real Redis server: registration on
 // every worker start never duplicates schedulers, scheduled jobs reach a
 // worker, and a worker whose Redis connection is cut reconnects and keeps
 // processing. Skipped unless TEST_REDIS_DB is set (a database other than
@@ -13,7 +13,7 @@ import IORedis from "ioredis";
 import { getRedisOptions } from "../app/jobs/config.server.js";
 import { createQueue, enqueueJob } from "../app/jobs/queue.server.js";
 import { createWorker } from "../app/jobs/worker.js";
-import { RECURRING_JOBS, registerRecurringJobs } from "../app/jobs/schedulers.server.js";
+import { RECURRING_JOBS, RETIRED_JOB_SCHEDULERS, registerRecurringJobs } from "../app/jobs/schedulers.server.js";
 
 const testDb = process.env.TEST_REDIS_DB;
 const baseOptions = getRedisOptions();
@@ -53,6 +53,15 @@ describe("Recurring jobs on Redis", { skip: skipReason }, () => {
     await Promise.allSettled([queue.close(), admin.quit()]);
   });
 
+  test("schedulers left by earlier versions are removed when the worker starts", async () => {
+    for (const id of RETIRED_JOB_SCHEDULERS) await queue.upsertJobScheduler(id, { every: 3600000 }, { name: id, data: {} });
+    assert.equal((await queue.getJobSchedulers()).length, RETIRED_JOB_SCHEDULERS.length);
+    await registerRecurringJobs(queue);
+    assert.deepEqual((await queue.getJobSchedulers()).map((item) => item.key), ["field-data-cleanup"]);
+    const delayed = await queue.getJobs(["delayed"]);
+    assert.ok(delayed.every((job) => job.name === "field-data-cleanup"), "no future run of a removed scheduler is left");
+  });
+
   test("registering on every worker start keeps exactly one scheduler per recurring job", async () => {
     // Three "restarts", each with its own queue connection, as worker.js does.
     for (let start = 0; start < 3; start += 1) {
@@ -62,9 +71,8 @@ describe("Recurring jobs on Redis", { skip: skipReason }, () => {
       await startupQueue.close();
     }
     const schedulers = await queue.getJobSchedulers();
-    assert.deepEqual(schedulers.map((item) => item.key).sort(), ["monitoring-cleanup", "rum-aggregate", "schedule-tick"]);
-    const tick = schedulers.find((item) => item.key === RECURRING_JOBS.SCHEDULE_TICK.name);
-    assert.equal(Number(tick.every), RECURRING_JOBS.SCHEDULE_TICK.every);
+    assert.deepEqual(schedulers.map((item) => item.key), ["field-data-cleanup"]);
+    assert.equal(Number(schedulers[0].every), RECURRING_JOBS.FIELD_DATA_CLEANUP.every);
   });
 
   test("scheduled jobs reach a worker, which runs each recurring handler", async () => {
@@ -78,16 +86,14 @@ describe("Recurring jobs on Redis", { skip: skipReason }, () => {
         log: () => {},
       }),
     );
-    await waitFor(() => ran.length >= 3);
-    assert.deepEqual([...new Set(ran)].sort(), ["monitoring-cleanup", "rum-aggregate", "schedule-tick"]);
+    await waitFor(() => ran.length >= 1);
+    assert.deepEqual([...new Set(ran)], ["field-data-cleanup"]);
   });
 
   test("a worker whose Redis connection is cut reconnects and processes the next job", async () => {
     // Only this worker may take the job (the previous test's has no echo handler).
     for (const old of workers.splice(0)) await old.close();
-    await queue.removeJobScheduler(RECURRING_JOBS.SCHEDULE_TICK.name);
-    await queue.removeJobScheduler(RECURRING_JOBS.RUM_AGGREGATE.name);
-    await queue.removeJobScheduler(RECURRING_JOBS.MONITORING_CLEANUP.name);
+    await queue.removeJobScheduler(RECURRING_JOBS.FIELD_DATA_CLEANUP.name);
     const worker = createWorker({ redis, prefix, handlers: { echo: async (data) => ({ echo: data.value }) }, log: () => {} });
     workers.push(worker);
     await worker.waitUntilReady();
@@ -105,9 +111,9 @@ describe("Recurring jobs on Redis", { skip: skipReason }, () => {
     const { id } = await enqueueJob("echo", { value: 42 }, { jobId: "after-interruption", queue });
     let state;
     const job = await waitFor(async () => {
-      const current = await queue.getJob(id);
-      state = await current?.getState();
-      return state === "completed" ? current : null;
+      // State first: a job read before it finished has no result yet.
+      state = await queue.getJobState(id);
+      return state === "completed" ? queue.getJob(id) : null;
     }).catch((error) => {
       throw new Error(`${error.message}; job state ${state}`);
     });

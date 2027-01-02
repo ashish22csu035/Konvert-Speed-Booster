@@ -354,19 +354,11 @@ test("the bundles never use network, storage or page-rewriting APIs", () => {
     assert.ok(!CORE.includes(api), `core uses ${api}`);
     assert.ok(!OBSERVER.includes(api), `observer uses ${api}`);
   }
-  // The observer only reads the page. Its one exception (T-29) is adding
-  // the real-user monitoring <script> when that setting is on and the page
-  // view is sampled (rum-loader.js): one createElement, one setAttribute and
-  // one appendChild, nothing else. Behaviour is checked in
-  // storefront-rum.test.js.
+  // The observer only reads the page.
   const count = (api) => OBSERVER.split(api).length - 1;
-  for (const api of ["insertBefore", "replaceChild", "removeChild", "removeAttribute"]) {
+  for (const api of ["insertBefore", "replaceChild", "removeChild", "removeAttribute", "createElement", "appendChild", "setAttribute"]) {
     assert.equal(count(api), 0, `observer uses ${api}`);
   }
-  for (const api of ["createElement", "appendChild", "setAttribute"]) {
-    assert.equal(count(api), 1, `observer uses ${api} ${count(api)} times`);
-  }
-  assert.ok(OBSERVER.includes('createElement("script")'));
 });
 
 test("the embed, runtime and server agree on names and format", () => {

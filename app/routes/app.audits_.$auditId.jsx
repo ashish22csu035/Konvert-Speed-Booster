@@ -22,6 +22,7 @@ import {
 } from "../services/audit-store.server";
 import { AuditReport } from "../components/audits/AuditReport";
 import { BeforeAfter } from "../components/audits/BeforeAfter";
+import { StorefrontCheckNotice } from "../components/audits/StorefrontCheckNotice";
 import {
   DEVICE_LABELS,
   formatDateTime,
@@ -103,6 +104,7 @@ export default function AuditReportPage() {
       )}
       {audit.status === "COMPLETED" && (
         <>
+          <StorefrontCheckNotice audit={audit} />
           <AuditReport audit={audit} />
           <s-section heading="Before and after">
             <BeforeAfter audit={audit} previous={previous} />

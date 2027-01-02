@@ -9,7 +9,7 @@ Settings page stores a master optimization switch and a script exclusion list, p
 them to the storefront, and shows whether the app embed is on. The storefront script reads
 those settings but **contains no optimizations yet**: it never changes a store. The
 Fix Center lists detected issues with their evidence (read-only), the Image Optimizer is an
-analysis page that never changes images, and Monitoring is still a placeholder.
+analysis page that never changes images.
 
 ## Prerequisites
 
@@ -28,7 +28,7 @@ analysis page that never changes images, and Monitoring is still a placeholder.
 | `SHOPIFY_API_KEY` | Shopify CLI in development | `your-app-client-id` |
 | `SHOPIFY_API_SECRET` | Shopify CLI in development | `your-app-client-secret` |
 | `SHOPIFY_APP_URL` | Shopify CLI in development | `https://your-app.example.com` |
-| `SCOPES` | Shopify CLI, from `shopify.app.konvert-speed-booster.toml` | `read_themes,read_products,write_app_proxy` (see [Admin API scopes](#admin-api-scopes)) |
+| `SCOPES` | Shopify CLI, from `shopify.app.konvert-speed-booster.toml` | `read_themes,read_products` (see [Admin API scopes](#admin-api-scopes)) |
 | `PAGESPEED_API_KEY` | You, in `.env` | `your-pagespeed-api-key` |
 | `CRUX_API_KEY` | You, in `.env` (optional) | A Google key with the Chrome UX Report API enabled. Empty: `PAGESPEED_API_KEY` is used |
 | `STOREFRONT_CREDENTIALS_KEY` | You, in `.env` (optional) | 32 random bytes, base64. Encrypts the storefront password saved in Settings; without it that feature shows as unavailable |
@@ -37,8 +37,9 @@ analysis page that never changes images, and Monitoring is still a placeholder.
 | `REDIS_PASSWORD` | You, in `.env` (also read by Docker Compose) | a long random string; required by `docker-compose.yml` |
 | `REDIS_DB` | You, in `.env` (optional) | `0` (0-15) |
 
-In production you must set all of them yourself in the host's environment: `npm start`
-does not read `.env` for you. `.env` is ignored by git; never commit it.
+In production you must set all of them yourself: with Docker in `.env` on the server (see
+[Production](#production-docker-compose)), otherwise in the host's environment, because
+`npm start` does not read `.env` for you. `.env` is ignored by git; never commit it.
 
 ## Setup
 
@@ -315,8 +316,7 @@ The Dashboard (`app/routes/app._index.jsx`) reads only existing data:
 | Top fixes | The latest audit's failing checks (up to 5), plus the latest resource scan's recommendation count |
 | Recent audits | Before/after against the previous comparable audit, and the last 5 audits |
 | Fix Center | Number of issues detected, and recent fix actions with their status |
-| Monitoring | Enabled schedules and the next run; real-user measurement count and LCP p75 (mobile, 7 days) |
-| Latest alert | Sync failure, embed off, a regression alert from a scheduled audit, or a Performance drop of 10+ points between the last two audits of the same page and device |
+| Latest alert | Sync failure, embed off, or a Performance drop of 10+ points between the last two audits of the same page and device |
 
 Each section loads independently: if one source fails, that section says so and the rest
 still show. Nothing is filled with sample data.
@@ -508,7 +508,7 @@ node tools/browser-lab/actions-lab.mjs          # lazy embeds and prefetch on lo
 node tools/browser-lab/actions-lab.mjs --only=prefetch   # prefetch next to native rules (no internet)
 ```
 
-## Audits, field data and monitoring (T-14 to T-18, T-29, T-30)
+## Audits and field data (T-14 to T-18)
 
 ### Three-run median (T-16)
 
@@ -529,7 +529,8 @@ too little traffic. The report shows p75, rating and the good / needs improvemen
 split for LCP, INP, CLS, FCP and TTFB. It also shows the collection period and whether the
 data is for the page or the whole site. When Google has no data, it says so. Lab values are
 never shown in place of field data. Results are cached per store, URL and device for 24
-hours (`CruxSnapshot`). Errors are not cached, and an error does not fail the audit.
+hours (`CruxSnapshot`), and entries older than 7 days are deleted by the worker's daily
+`field-data-cleanup` job. Errors are not cached, and an error does not fail the audit.
 
 The CrUX API needs a key with the **Chrome UX Report API** enabled in Google Cloud. Use
 `CRUX_API_KEY`, or enable that API for the PageSpeed key.
@@ -554,75 +555,16 @@ up again. A custom URL must be on the store's own domains. Other sites are refus
 | --- | --- |
 | `read_themes` | Lists themes so drafts can be audited; reads theme files for Fix Center proposals |
 | `read_products` | The product and collection picker; the Image Optimizer's product image metadata |
-| `write_app_proxy` | Required by Shopify for any app with an `[app_proxy]` section (the RUM endpoint). It lets Shopify route `/apps/konvert/*` on the store to the app; it gives no access to store data |
 
 Nothing writes to products or themes. When the scope list changes, Shopify asks every store
 to approve the new scopes the next time someone opens the app (with `shopify app dev`, after
 the config is pushed). Until a store approves, the picker and the product image list show
 that permission is missing, and everything else keeps working. The development store
-(`trial-upgrade-dev`) has already approved all three: its saved session lists
-`read_products,read_themes,write_app_proxy`. Every other store that installed earlier
+(`trial-upgrade-dev`) has already approved both. Every other store that installed earlier
 must approve them once.
 
 `write_themes` is **not** requested, and won't be: Konvert never edits theme code. Fix
 Center theme changes are recommendations that the merchant makes (see below).
-
-### Real-user monitoring (T-29)
-
-When **Real-user monitoring** is on in Settings, the app embed loads `konvert-rum.js`
-(the `web-vitals` library). It loads for the chosen share of page views (1–100 %, default
-10 %) and never when the visitor has Data Saver on. When the page is hidden, the script
-sends one small report to `/apps/konvert/rum` with the page type (from the theme template),
-the device class and the LCP, INP, CLS, FCP and TTFB values. It sends no URL, query string,
-form contents, cookies, visitor ID or element names.
-
-Shopify forwards the report through the **App Proxy** (`[app_proxy]` in the TOML) to
-`/proxy/rum`. That route verifies the proxy signature, so the shop comes from Shopify and
-never from the browser. It accepts only POST bodies of at most 1 KB, applies a rate limit of
-600 reports per store per minute (Redis, with an in-process fallback), validates every field
-and value range, and stores the values only for installed stores that have RUM and
-optimizations on. The proxy URL in the TOML is a placeholder. `shopify app dev` replaces it
-with the tunnel, and a deploy uses the production URL.
-
-The Monitoring page shows the p75 of the last 7 days by device, and daily p75s for 28 days.
-These are labelled as Konvert's own measurements, separate from Google's CrUX data. p75 is
-the nearest-rank 75th percentile of the stored values. A value with fewer than 30 samples
-(`MIN_RUM_SAMPLES`) is shown as "not enough data" and isn't rated. Each page view sends each
-metric at most once (the first value reported when the page is hidden), so one view can't be
-counted twice.
-
-On a password-protected store, Shopify only passes the report through the App Proxy for
-visitors who have entered the storefront password. Requests without that cookie are
-redirected to `/password` before they reach the app.
-Retention: raw values 7 days, daily aggregates 90 days, CrUX cache 7 days.
-
-### Scheduled audits and regression alerts (T-30)
-
-On the Monitoring page you can schedule up to 5 daily or weekly audits per store, at an
-hour in the store's time zone (read from Shopify). The schedules are rows in MySQL. The
-worker registers three recurring BullMQ jobs at start-up, using fixed scheduler IDs so a
-restart never duplicates them:
-
-| Job | Every | Does |
-| --- | --- | --- |
-| `schedule-tick` | 5 minutes | Starts due schedules; each run is claimed with a conditional update, so only one worker starts it |
-| `rum-aggregate` | hour | Daily RUM aggregates for yesterday and today (UTC) |
-| `monitoring-cleanup` | day | Deletes monitoring data past retention |
-
-If the worker was down, a missed schedule runs once when it is back, not once per missed
-day. A scheduled audit is compared with the median of the previous 2–3 completed audits of
-the same page and device. An in-app alert is raised only when a metric is worse by more than
-both margins: performance −10 points; LCP +500 ms and +20 %; TBT +200 ms and +30 %;
-CLS +0.05. The thresholds are one list, `REGRESSION_RULES` in `app/schedules/regression.js`;
-there is no per-store setting. A regression that persists is reported **once**: later
-audits of the same schedule that still show it only update the alert ("still present"). The
-alert is closed automatically when a scheduled audit no longer shows it, and a new regression
-after that raises a new alert. Alerts appear on the Monitoring page and the Dashboard. No
-email is sent.
-
-Each scheduled audit costs 3 PageSpeed requests and counts towards the store's limit of 60
-per hour. A schedule refused by that limit is recorded as Skipped, and it runs again at its
-next time.
 
 ## Background jobs (Redis and worker)
 
@@ -636,7 +578,7 @@ passwords or customer data.
 | Producer | `app/jobs/queue.server.js` | Used by the web app to add jobs. Fails within 5 s with `QUEUE_UNAVAILABLE` when Redis is down |
 | Worker | `app/jobs/worker.js` (`npm run worker`) | A separate process that runs jobs. Never part of the web server |
 | Retry rules | `app/jobs/run-job.server.js` | 3 attempts with exponential backoff (30 s, 60 s), but only for errors classified as `retryable`; everything else and unknown job types fail at once |
-| Handlers | `app/jobs/handlers.server.js` | Job types: `audit-run` (T-12, see [How it works](#how-it-works)) and `system-ping` (health check) |
+| Handlers | `app/jobs/handlers.server.js` | Job types: `audit-run` (T-12, see [How it works](#how-it-works)), `field-data-cleanup` (daily, registered by the worker with a fixed ID) and `system-ping` (health check) |
 
 **Duplicate prevention:** every job is added with a deterministic ID (`jobIdFor`, e.g.
 `audit-<AuditRun id>`). A job whose ID already exists, whether waiting, running or
@@ -674,8 +616,45 @@ npm run jobs:check    # in a third terminal: adds a ping job and waits for the w
 `jobs:check` prints `OK: processed by a worker at ...` when Redis, the queue and the worker
 all work. The worker reads `DATABASE_URL`, `PAGESPEED_API_KEY` and the `REDIS_*` variables
 from `.env` locally (it does not get them from the Shopify CLI); restart it after changing
-them or after pulling code changes. In production run the same image twice: one container with `npm run docker-start`
-(web) and one with `npm run worker`, both with the `REDIS_*` variables set.
+them or after pulling code changes. In
+production the worker runs in its own container:
+
+## Production (Docker Compose)
+
+`docker-compose.yml` runs the whole app on one server (for example an Ubuntu VPS with Docker
+Engine and the Compose plugin). `Dockerfile` builds two images from one build:
+
+| Service | Image target | Role |
+| --- | --- | --- |
+| `web` | `web` | The Shopify app on `127.0.0.1:3000` (`WEB_BIND`, `WEB_PORT`); health check `/healthz` |
+| `worker` | `worker` | The BullMQ audit worker. No port; healthy while it runs and Redis and MySQL answer |
+| `migrate` | `worker` | Runs `prisma migrate deploy` once, then exits. Web and worker wait for it to succeed |
+| `redis` | `redis:7-alpine` | The job queue, persistent, reachable only from this machine |
+| `mysql` | `mysql:8.4` | Optional (`COMPOSE_PROFILES=mysql`); otherwise `DATABASE_URL` points at your own server |
+
+1. Copy `.env.example` to `.env` on the server, fill it in, and run `chmod 600 .env`. Use a
+   `DATABASE_URL` host that works inside a container: `mysql` (the bundled service),
+   `host.docker.internal` (MySQL on the same server) or your database server. Not `localhost`.
+2. **Back up the database**, then start:
+
+```shell
+docker compose build                  # build the images
+docker compose up -d                  # migrate, then start web and worker
+docker compose ps -a                  # status; migrate should be "Exited (0)"
+docker compose logs -f worker         # worker log (job IDs and outcomes only)
+docker compose exec worker node scripts/jobs-check.mjs   # queue round trip
+docker compose restart worker         # waits up to 100 s for running audits
+docker compose restart web            # does not affect the worker
+docker compose down                   # stop everything; data volumes remain
+```
+
+Containers restart by themselves after a crash or a reboot. An audit interrupted by a crash
+continues with its next unfinished run about a minute later. HTTPS (a reverse proxy or
+tunnel in front of port 3000) is not part of this setup. `docker compose config` prints
+secrets; use `docker compose config --quiet` to check the file.
+
+Before `shopify app deploy`, replace the `example.com` placeholders in
+`shopify.app.konvert-speed-booster.toml` with the production address.
 
 ## Checks
 
@@ -737,8 +716,6 @@ nothing on a page. The webhook routes were also exercised over HTTP against a bu
 - [ ] After approving `read_products`, the product and collection picker lists real items.
 - [ ] A queued audit shows "Run 1 of 3" to "Run 3 of 3", and the report shows the median.
 - [ ] Field data loads once the CrUX API is enabled for the key.
-- [ ] With RUM on, a storefront visit stores samples and the Monitoring page shows them.
-- [ ] A daily schedule starts at the chosen local hour.
 - [ ] A runtime fix applies and rolls back; a theme proposal shows the right line for a
       draft theme.
 
@@ -767,7 +744,8 @@ nothing on a page. The webhook routes were also exercised over HTTP against a bu
 | `scripts/build-storefront.mjs` | Builds the storefront bundles |
 | `scripts/jobs-check.mjs` | `npm run jobs:check`: end-to-end queue check |
 | `app/jobs/` | Background jobs: Redis settings, producer, worker, retry rules, handlers |
-| `docker-compose.yml` | Local Redis for the job queue |
+| `Dockerfile`, `docker-compose.yml` | Production containers; also the local Redis |
+| `scripts/check-env.mjs` | Start-up check of the containers' environment |
 | `app/routes/app.resources.jsx` | The Resources page (inventory) |
 | `app/services/storefront-scan.server.js` | Server-side storefront HTML scan |
 | `app/services/resource-inventory.server.js` | Scan storage, report import, inventory queries |
@@ -781,12 +759,9 @@ nothing on a page. The webhook routes were also exercised over HTTP against a bu
 | `app/audits/targets.js`, `compare.js`, `issues.js` | Audits page: page and theme labels, live vs draft comparison, issue rows |
 | `app/audits/median.js`, `before-after.js` | 3-run median report and before/after comparison of two audits |
 | `app/audits/field.js`, `app/services/crux.server.js` | CrUX metric definitions; the CrUX API request and cache |
-| `app/schedules/`, `app/services/schedules.server.js` | Schedule times (time zones), regression rules; schedule storage and the tick |
-| `app/rum/`, `app/services/rum.server.js`, `app/routes/proxy.rum.jsx` | RUM payload checks, App Proxy endpoint, storage, aggregation, retention |
 | `app/jobs/schedulers.server.js` | Recurring worker jobs |
 | `app/fixes/fix-types.js`, `fix-actions.server.js`, `theme-fix.server.js` | Fix Center types and statuses, actions, theme file proposals |
 | `app/images/catalog.js`, `products.server.js` | Image Optimizer findings; read-only product media query |
-| `app/routes/app.monitoring.jsx` | The Monitoring page (alerts, schedules, real users) |
 | `app/fixes/rules.js` | Fix Center issue rules |
 | `app/images/analysis.js` | Image Optimizer read-only analysis |
 | `docs/phase4/` | T-32 Image Optimizer design |
@@ -813,15 +788,11 @@ Files ending in `.server.js` run only on the server and are never sent to the br
 | `StorefrontAccess` | At most one row per store: the encrypted storefront password and its test status |
 | `ResourceScan` | One row per storefront scan or imported report (last 5 kept per store) |
 | `ScannedResource` | The resources found by a scan, with their classification |
-| `AuditRun` | One row per audit attempt: URL, device, page type, theme (ID, name, live or draft), status, scores and report JSON (median of runs; includes CrUX field data), run progress, PageSpeed requests used, schedule |
+| `AuditRun` | One row per audit attempt: URL, device, page type, theme (ID, name, live or draft), status, scores and report JSON (median of runs; includes CrUX field data), run progress, PageSpeed requests used |
 | `CruxSnapshot` | CrUX field data cache per store, URL and device (24 hours; deleted after 7 days) |
-| `RumSample` | Real-user metric values: page type, device class, metric, value, time. No URL or visitor data (7 days) |
-| `RumDaily` | Daily RUM aggregates per page type, device and metric: count, p75, good / needs work / poor (90 days) |
-| `AuditSchedule` | Scheduled audits: page, device, daily or weekly, hour, time zone, next run, last outcome |
-| `AuditAlert` | Regression alerts from scheduled audits: one per regression and metric, with the latest audit that still shows it and when it was resolved |
 | `FixAction` | Fix Center actions: type, status, proposal (for theme changes: file, line, current and suggested code), dates and full status history. `backupContent` / `backupChecksum` are no longer written (kept so no column is dropped) |
 
-Deleting a `Shop` row deletes its settings, audits, scans, monitoring data, schedules, alerts and fix actions. Sessions are linked by domain.
+Deleting a `Shop` row deletes its settings, audits, scans, field data cache and fix actions. Sessions are linked by domain.
 
 Apply new migrations with `npm run setup`. Stop `npm run dev` first: on Windows it locks a
 Prisma file and generation fails with `EPERM`.
@@ -879,15 +850,12 @@ reorders media.
 - History shows the latest 25 audits; there is no pagination or deletion.
 - Stores that installed earlier must approve `read_products` before the picker and the
   product images work.
-- RUM has not been tested in a real browser on a storefront. On the development store, the
-  App Proxy was checked with real requests: unsigned and forged requests are refused, and
-  requests without the storefront password cookie are redirected to `/password` by Shopify.
 - The storefront runtime offers two optimizations (video embeds, prefetch); scripts are never
   delayed. Firefox and Safari are untested.
 - Alerts are in-app only (no email). No billing.
 
 ## Next phase
 
-The roadmap items T-14, T-15, T-16, T-18, T-29, T-30, Fix Center execution and the Image
+The roadmap items T-14, T-15, T-16, T-18, Fix Center execution and the Image
 Optimizer enhancements are implemented and tested automatically. They await manual
 verification in Shopify Admin and on a development store (see the checklist above).

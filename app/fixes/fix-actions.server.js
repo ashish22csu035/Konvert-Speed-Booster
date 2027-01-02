@@ -17,6 +17,7 @@
  * Every status change is also appended to `history` ([{ status, at, note }]).
  */
 import { auditPath } from "../audits/before-after.js";
+import { isReliableAudit } from "../audits/storefront-check.js";
 import { auditIssues, canEvaluate, scanIssues } from "./rules.js";
 import { FINISHED_STATUSES, FIX_TYPES, fixTypeFor } from "./fix-types.js";
 
@@ -246,6 +247,9 @@ export async function verifyFixActions(db, auditId) {
   const summary = { verified: 0, failed: 0 };
   const audit = await db.auditRun.findUnique({ where: { id: auditId }, omit: { runResults: true } });
   if (!audit || audit.status !== "COMPLETED") return summary;
+  // An unconfirmed preview link result may be the password page, whose
+  // issues say nothing about whether a fix worked.
+  if (!isReliableAudit(audit)) return summary;
   const pending = await db.fixAction.findMany({
     where: { shopId: audit.shopId, status: { in: PENDING_VERIFICATION }, auditId: { not: null }, appliedAt: { lt: audit.createdAt } },
     omit: { backupContent: true },
